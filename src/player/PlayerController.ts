@@ -438,6 +438,12 @@ export class PlayerController {
     this.px = tx * TILE_SIZE + TILE_SIZE / 2
     this.py = ty * TILE_SIZE + TILE_SIZE / 2
     this.sprite.setPosition(this.px, this.py)
+    this._transitionCooldown = 800
+  }
+
+  setReturnPosition(tx: number, ty: number): void {
+    this._returnX = tx
+    this._returnY = ty
   }
 
   /** Re-attach the main camera to follow the player sprite. */

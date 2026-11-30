@@ -234,6 +234,8 @@ Every enterable village building (house_hut, house_cabin, barracks, chapel, tave
 
 A table is always placed together with its two chairs (`chair_left` to the west, `chair_right` to the east) as a single unit — chairs never appear without an adjacent table.
 
+Personal house registration supplies the world seed; the generator mixes it with house coordinates once to produce varied, deterministic interiors. Required furniture and the clear spawn/door walkway remain unchanged. Existing persisted interiors retain their layout and stored items; this fix changes only newly generated personal houses and introduces no map schema change.
+
 ### Room ID derivation
 The room ID `house_${tx.padStart(4,'0')}_${ty.padStart(4,'0')}` is derived deterministically from the building's world coordinates — no metadata storage is needed. Dungeon rooms use `dungeon_${tx:04d}_${ty:04d}_floor_{n}`. House cellars use `cellar_${tx:04d}_${ty:04d}`.
 
@@ -259,6 +261,7 @@ The room ID `house_${tx.padStart(4,'0')}_${ty.padStart(4,'0')}` is derived deter
 - On first visit the player enters a **name, email and password**. The account is created and never deleted, even when the player is offline.
 - On subsequent visits the player logs in with the same name and password to resume with the same character.
 - Passwords are stored as SHA-256 hashes.
+- While registration or login is pending, disable all form inputs and buttons. Registration locks name, email, password and champion selection immediately after validation; panel switching and duplicate submissions are blocked. Failed requests restore editable controls; success transitions to the loading screen.
 - An email is sent with the name and password of the player.
 
 ### Attributes
@@ -289,8 +292,8 @@ The room ID `house_${tx.padStart(4,'0')}_${ty.padStart(4,'0')}` is derived deter
   - `distanceTravelledTiles`, `deaths`.
 
 ### Spawn and house
-- On first login the player is placed at a **random reachable passable position** within the world grid (with a 50-tile margin from world edges).
-- A **house tile** is automatically placed within 5 tiles of the spawn point on a grass cell. The player does not choose or build the house — it is always there from the start.
+- Registration chooses and loads one random overworld chunk, using chunk coordinates 2–28 on each axis, keeping the spawn well inside world boundaries. It does not retry random areas or use a fixed `(500, 500)` fallback. Select local positions in random order and create a 5×5 clear grass area even if terrain was originally water, rocks or trees. Natural middle-layer objects (World/Nature sprites) may be cleared even when marked non-destructible. Buildings, exits/stairs, top-layer cover, non-natural middle-layer objects and tiles with metadata are protected; a completely protected chunk returns an error instead of overwriting it. Use the shared padded tile/chunk key helpers for all lookups and writes. The wait status shows the current registration stage; success starts the gameplay loading screen, and failure restores the form with an error.
+- A **house tile** is placed within that safe zone, with the player's spawn two tiles south and a walkable tile between them. A chunk-level Firebase transaction creates the entire zone and house atomically, using the loaded snapshot for an initially empty local transaction cache and respecting concurrent authoritative changes. Update the local cache after success. The player does not choose or build the house. Use the overworld cache even after a prior indoor logout. These are ordinary map tile edits, not a schema change; no map reset is needed.
 - The house position is fixed for the life of the character.
 - Entering the house tile transitions into a small **interior room** containing a `workbench`, a personal storage chest, and a `vendor_stall` (see [Player Vendors and Trading](#player-vendors-and-trading)).
 - The house is also the **respawn point** after death.
@@ -351,7 +354,20 @@ Some enemies steal gold directly from the player on a successful hit, storing it
 
 ---
 
-## Player Vendors and Trading
+## Home Teleport and Return (Step 26)
+
+- Press **T** to save your current room and tile position and teleport to the front of your personal house in the overworld. Press **T** again to return to that saved location, even from inside your house.
+- The saved `players/{id}/homeTravelReturn` includes `{ room, x, y, returnX, returnY }`, preserving dungeon/cellar/house exit coordinates and surviving logout/login. A successful return clears it; the next T begins a new round trip.
+- Load destination chunks or room tiles first. Prefer two tiles south of the house, falling back within 16 tiles if necessary. Both directions require a walkable, unoccupied tile with at least one walkable cardinal neighbor. Avoid portals, stairs, and overworld tiles that immediately auto-enter a house.
+- Return to the original tile when safe; if it is now blocked, use a safe nearby tile. If no landing exists or loading fails, restore the origin and retain the saved return location.
+- Ignore T while typing, dead, in an overlay, or already traveling. Freeze movement during loading; dungeon boss locks also block travel. Restore camera, music, multiplayer presence, and room exit coordinates on arrival. Teleport distance does not count as walking distance.
+- Include T in README controls, the title-screen How to Play controls, and the pause-screen key bindings. Show a clickable T button in the gameplay HUD on desktop and mobile.
+- The right-side touch control column also includes a large T button styled and sized like Q. Releasing a press triggers home travel or return; cancelling the touch does not trigger travel.
+- After successful home travel, post a local system chat message with the saved position and a reminder to press T to return there. After returning, confirm the return in local chat. Failed or blocked travel must not post a saved-position success message.
+
+---
+
+## Player Vendors and Trading (Step 27)
 
 Every player house includes a **vendor stall** (`vendor_stall` tile, placed alongside the workbench and storage chest) that lets the owner sell items from their personal storage chest to other players — including while the owner is offline.
 
@@ -360,19 +376,22 @@ Every player house includes a **vendor stall** (`vendor_stall` tile, placed alon
   - `VendorListing = { itemId: string; quantity: number; price: number }`, keyed by a generated listing id.
   - `till` accumulates gold from sales, collected by the owner separately from their main `gold` balance (keeps offline sales auditable and prevents a buyer transaction from writing directly to the owner's spendable gold).
 
-### Owner flow (`VendorScene`, opened with `E` on `vendor_stall` by the house owner)
-- Pick an item + quantity from the personal storage chest and set an asking price (per unit) to create or update a listing.
+### Owner flow (`VendorScene`, opened with `A` on `vendor_stall` by the house owner)
+- Pick an item + quantity from the personal storage chest and set an asking price (per unit) to create a listing.
 - Remove a listing — unsold quantity returns to the storage chest.
-- Collect `till` — moves accumulated gold into `players/{id}/gold`.
+- Collect `till` — a transaction moves accumulated gold into `players/{id}/gold` without losing concurrent sale proceeds.
+- Register `houseOwners/{houseRoomId}` on registration, login, and owner entry; buyers use this readable Firebase index to find offline owners.
 
 ### Buyer flow (visiting another player's house and using their `vendor_stall`)
 - Shows the owner's active listings (item, quantity remaining, price).
 - Buying runs a Firebase transaction on `players/{ownerId}/vendor/listings/{listingId}` that decrements `quantity` (removing the listing at 0) — this prevents two buyers from overselling the same stock.
 - On success: buyer's gold decreases by `price × qty`, buyer's inventory gains the item, and `players/{ownerId}/vendor/till` increases by `price × qty`.
-- Buying is blocked if the buyer is the owner, or if the listing no longer has enough quantity.
+- Buying is blocked if the buyer is the owner, lacks gold, is already purchasing, or the listing no longer has enough quantity or the displayed price/item changed.
+- Stock reservation and settlement are separate Firebase operations; an interrupted settlement is not automatically rolled back. Check inventory/balances before retrying a failed purchase.
 
 ### Placement
 - `vendor_stall` is placed in `player_house` interiors near the workbench/chest, generated the same deterministic-seeded way as other house furniture (`HouseGen.ts`).
+- Before testing, deploy database rules, delete/reset Firebase Realtime Database `map` data, and load the game again to regenerate map content. Register a fresh test player to generate a personal house with the current furniture layout; do not write migration/recovery scripts.
 
 ---
 
@@ -925,7 +944,7 @@ Accessible from the title screen. No Firebase call required — sprites are
 loaded directly from PNG files using the HTML Canvas API (frame 0, 16×16).
 
 **Content:**
-- **Controls**: WASD/arrows = move; **A** = Action (attack · interact · open · gather · talk); **I** = Inventory; **Enter** = Chat; **Esc** = close overlay
+- **Controls**: arrows = move; **A** = Action (attack · interact · open · gather · talk); **I** = Inventory; **T** = teleport home / return to saved location; **Enter** = Chat; **Esc** = close overlay
 - **World**: biomes, buildings, dungeons — sprite examples
 - **Combat**: face enemy + press A; XP and loot on kill; PVP at level 10+
 - **NPCs**: Healer, Merchant, Guard, Dog — each with frame-0 sprite
@@ -954,6 +973,8 @@ Handles both account creation and returning-player login with a single form.
 ---
 
 ### Loading / World Bootstrap Screen (`LoadingScene`)
+
+Show `Wait a moment...` from the initial HTML render through JavaScript initialization, Firebase registry reads, and title-screen audio preload, removing it when the title screen is visible. Show the same status during login/registration requests and prevent duplicate submissions. `LoadingScene.preload()` creates the wait message and progress bar before asset downloads; asset progress updates the bar and percentage. The message remains during subsequent world/AI preparation until gameplay begins. Startup failures display a reload error instead of an indefinite wait.
 Shown while assets are preloaded and world generation status is checked.
 
 **Content:**
@@ -992,6 +1013,8 @@ Persistent overlay drawn above the game world at all times during play.
 - HP bar and MP bar (top-left)
 - Level badge and XP progress bar
 - Gold counter
+- Bottom-right tile coordinates use the same white, 12px monospace text style as HP and Gold.
+- Bottom-centered Phaser HUD text uses the same white, 12px monospace style as HP and Gold. Show `Online: X/Y`, where X counts `players` records with `online === true` in real time and Y is all registered players, including records without an online flag. Do not show a separate Offline count. Show `Revealed: 10.1%`, calculated as generated overworld tiles / 1,000,000 × 100 with one decimal place. Total players and generated overworld chunk keys refresh every 30 seconds via shallow Firebase reads. Only count tiles inside the 1000×1000 overworld, excluding interiors; this is shared-world generation, not personal exploration. Loading/unavailable values display `...`. Clean up listeners and pending requests on shutdown. Index `players/online` in database rules; this adds no map schema change.
 - Equipped weapon icon (bottom-right quick-slot)
 - Mini-map (top-right corner) showing explored tiles and nearby POI icons
 - Chat panel (bottom-left): proximity messages, NPC speech, system notifications
@@ -1148,6 +1171,74 @@ Opened anytime by pressing **`S`** during play (same overlay style as `LevelUpSc
 
 ### Pause Screen (`PauseScene`) — *overlays everything*
 Accessible from HUD during play.
+
+When the logged-in account name is exactly `megadigo`, Settings includes a **Backoffice** button. Backoffice overlays the paused game; closing it returns to Settings without unfreezing gameplay.
+
+### Backoffice Screen (`BackofficeScene`)
+- Search players by name/email; show champion portraits and online state. Show complete player details, including statistics, inventory icons, equipment, house, quests, vendor, death loot and progress counters, excluding password hashes.
+- Edit offline accounts only: identity/champion, primary stats, unspent points, level/XP/gold/HP/MP and maxima, equipment, inventory/counters JSON, room and coordinates, and interior overworld return coordinates. Derived power/defense are recalculated. Transactions reject online or conflicting edits.
+- Backoffice cannot change passwords. There is no password input or password-reset save path; password hashes are excluded from editable fields and displayed records.
+- Position edits require existing, walkable, in-bounds tiles, avoiding portals, automatic house entry and enclosed landings. Interior destinations also need a safe overworld exit target. Clear pending home-travel return points after relocation.
+- Game configuration displays six editable template tables: enemies, weapons, armor, items, recipes and NPCs. Rows show read-only IDs and frame-zero images (recipes show their output). Names use text inputs; numeric settings use number inputs; stacking uses a checkbox. Use dropdowns for enemy/NPC behavior IDs, enemy speed, weapon type, armor slot and recipe station/output. Enemy/NPC source tables show one row per script, with ID/name and a large always-visible Python editor (minimum 400px high). Tables scroll inside constrained containers on mobile. Seed/schema/tile IDs are not editable.
+- One **Save all changes** button validates and transactionally saves changed templates and shared scripts together under `config`. Preserve unedited fields/rows and unrelated remote changes; reject conflicts without partial saves. Syntax-check edited Python using Pyodide compile without executing its body. Disable controls while saving and warn before discarding drafts. Player editing remains separate, offline-only and without password editing.
+- Twenty enemy and twelve NPC behaviors are stored at `config/behaviors/{enemies|npcs}/{id}: { name, source }`. Generated entities store `behaviorId` instead of embedded `script`. Enemy templates keep the field name `behaviorScript`, now containing an ID; NPC templates use `behaviorId`. Subscribe to database source changes so existing references use edits live; restart a changed local script from idle. Template changes apply after client restart/new generation. Local Python files only seed missing defaults and support tests; never overwrite edited database source during bootstrap.
+- Every default script contains its description, injected read-only globals, externally written memory keys, memory keys used and action callbacks in comments. Preserve the requested E-key/DialogScene section heading while documenting A as the current action key. The backoffice prepends missing documentation to legacy/custom source without altering its body; Save all changes persists it after syntax checking. Fully documented source remains unchanged. This documentation/editor update needs no additional map reset.
+- Script editing uses bundled CodeMirror with Python syntax highlighting, line numbers, bracket matching, undo/redo and four-space indentation. Each editor stays 400px high and reads its document directly for saving without whitespace conversion. Document changes trigger unsaved warnings; editors become read-only during saves and retain drafts on failure. Destroy editor instances when changing views or shutting down. CodeMirror does not execute Python; Pyodide validation/execution and Firebase storage stay unchanged. No schema reset or hosting-side editor installation is required.
+
+### NPC Behaviors and Configuration (Step 33)
+- Configure NPC display name, HP, MP, wander radius and behavior in the NPC table. Village generation uses registered definitions; dialogue uses configured names while existing shop/heal/gossip/dog interaction roles remain intact.
+- Defaults: villager_wanderer → social_wander; villager_gossiper → gossip; villager_fisherman → fisherman; villager_hunter → hunter; merchant_standard → vendor; guard_patrol → guard_route; healer_standard → healer; dog → dog_follow. Villages include a healer.
+- Ten new scripts: stationary returns home; greeter welcomes/approaches; gossip shares cooldown-limited rumors; vendor stays at market; healer stays near its station; guard_route patrols and skips stalled endpoints; hunter makes excursions; fisherman alternates fishing/rest; social_wander strolls and greets; escort follows briefly then returns. Preserve the original wander and dog-follow routines. NPC scripts do not attack or directly heal/buy/sell; interaction scenes handle those actions.
+- **Required schema reset:** delete/reset Firebase Realtime Database `map`, clear `entities` and `presence`, then load the game again to regenerate content using behavior IDs. Old enemy override `behaviorScript` values containing Python must be cleared/replaced with IDs. No recovery scripts or automatic live-data deletion.
+- **Security:** editable Python is trusted executable code, not a sandbox. Public database rules and the UI-only megadigo check do not enforce admin access. Syntax checking does not prevent infinite loops, imports or browser access. Secure production use requires server-enforced roles plus execution isolation/resource limits.
+
+### Expanded Enemy AI (Step 30)
+
+| Preset | Behavior |
+|---|---|
+| patrol_sentry | Back-and-forth horizontal route; short spawn tether |
+| patrol_perimeter | Square route; skips waypoints after repeated blocked moves |
+| patrol_crossroads | Four-spoke route through home; skips stalled waypoints |
+| patrol_roaming | Random local destinations; replaces unreachable destinations after six seconds |
+| behavior_ambusher | Waits at home until a player comes close; pursues for a short window |
+| behavior_guardian | Defends a radius around spawn and returns when intruders leave |
+| behavior_berserker | Expands pursuit radius below 40% HP |
+| behavior_coward | Retreats below 35% HP; resumes aggression after reaching 60% HP |
+| behavior_skirmisher | Adjacent hit followed by a 1.5-second retreat |
+| behavior_circler | Circles at two tiles, periodically closes in, strikes then backs off |
+| behavior_stalker | Shadows at three tiles before closing in after a delay |
+| behavior_charger | One-second wind-up then a committed approach to the saved target position |
+| behavior_duelist | 0.8-second adjacent wind-up and 1.2-second recovery after striking |
+| behavior_opportunist | Prefers the lowest-level detected player; retreats if wounded and a stronger replacement appears |
+
+These scripts use existing collision-checked movement, adjacent attacks, state and scalar memory, with now_ms timers. They do not introduce projectile attacks, healing, summoning, speed changes or damage multipliers. Memory-only script changes must persist even when position/state stay unchanged, so timers and route progress survive execution ownership changes. Templates now use the archetype assignments below; backoffice can override them. Verify with `python scripts/test-enemy-behaviors.py`.
+
+### Default Enemy Assignments (Step 31)
+
+| Behavior | Enemy templates |
+|---|---|
+| Sentry patrol | crab_weak, scorpion_weak |
+| Perimeter patrol | river_troll_weak, dark_knight_weak |
+| Crossroads patrol | goblin_scout_weak, skeleton_weak |
+| Roaming patrol | wolf_weak, slime_corrosive |
+| Ambusher | giant_spider_venomous, sand_worm_weak |
+| Guardian | treant_strong, dark_mage_strong, zombie_armoured, necromancer_strong |
+| Berserker | river_troll_strong, dungeon_boss_strong |
+| Coward | giant_spider_weak, water_spirit_weak, necromancer_weak |
+| Skirmisher | goblin_scout_strong, dark_mage_weak |
+| Circler | crab_strong, water_spirit_enraged |
+| Stalker | wolf_strong, scorpion_giant, ghost_weak |
+| Charger | desert_bandit_strong |
+| Duelist | bandit_strong, dark_knight_elite |
+| Opportunist | bandit_weak |
+| Original flee | rat_weak, thief_weak |
+| Original retaliation | rat_strong |
+| Original persistent pursuit | mummy_weak, zombie_weak |
+| Original territorial patrol | slime_weak |
+| Original aggressive pursuit | ghost_enraged |
+
+These defaults change behavior only; preserve all stats, loot and specials. Cellar rats and tombstone-horde event overrides remain unchanged. Deploy/restart to use defaults for newly generated enemies; existing spawned scripts and persisted backoffice overrides are not rewritten. No map reset is required.
+- **Security:** the `megadigo` name check only gates the UI. Current public Firebase rules and custom client-side login cannot enforce administrator privileges or protect password hashes. Secure deployment requires Firebase Authentication and server-enforced roles; this feature does not claim to provide them. No map schema changes/reset are required.
 
 **Content:**
 - **Resume** button

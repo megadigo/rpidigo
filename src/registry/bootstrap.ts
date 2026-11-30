@@ -7,6 +7,8 @@ import { items }   from '../data/items'
 import { weapons } from '../data/weapons'
 import { armors }  from '../data/armors'
 import { recipes } from '../data/recipes'
+import { npcs } from '../data/npcs'
+import { initializeBehaviorLibrary } from '../world/BehaviorLibrary'
 import {
   TileRegistry,
   EnemyRegistry,
@@ -15,6 +17,7 @@ import {
   WeaponRegistry,
   ArmorRegistry,
   RecipeRegistry,
+  NpcRegistry,
 } from './registries'
 import type {
   TileDefinition,
@@ -24,6 +27,7 @@ import type {
   WeaponDefinition,
   ArmorDefinition,
   RecipeDefinition,
+  NpcDefinition,
 } from './types'
 
 interface FirebaseExtensions {
@@ -34,6 +38,7 @@ interface FirebaseExtensions {
   weapons?:  Record<string, WeaponDefinition>
   armors?:   Record<string, ArmorDefinition>
   recipes?:  Record<string, RecipeDefinition>
+  npcs?: Record<string, NpcDefinition>
 }
 
 function mergeExtensions(ext: FirebaseExtensions): void {
@@ -44,6 +49,7 @@ function mergeExtensions(ext: FirebaseExtensions): void {
   if (ext.weapons) Object.values(ext.weapons).forEach(d => WeaponRegistry.register(d))
   if (ext.armors)  Object.values(ext.armors).forEach(d => ArmorRegistry.register(d))
   if (ext.recipes) Object.values(ext.recipes).forEach(d => RecipeRegistry.register(d))
+  if (ext.npcs) Object.values(ext.npcs).forEach(d => NpcRegistry.register(d))
 }
 
 export async function bootstrapRegistries(): Promise<void> {
@@ -55,6 +61,8 @@ export async function bootstrapRegistries(): Promise<void> {
   WeaponRegistry.registerAll(weapons)
   ArmorRegistry.registerAll(armors)
   RecipeRegistry.registerAll(recipes)
+  NpcRegistry.registerAll(npcs)
+  await initializeBehaviorLibrary()
 
   // 2. Fetch Firebase extensions and merge (overrides or additions)
   const snap = await get(ref(db, 'config/extensions'))

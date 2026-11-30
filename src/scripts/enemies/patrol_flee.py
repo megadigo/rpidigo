@@ -1,19 +1,33 @@
-# patrol_flee.py — Coward: flees from players, attacks only when cornered
+# patrol_flee.py
+# Description:
+#   Flee approaching players, panic-attack adjacent threats, and calm down at a safe distance.
 #
 # Injected globals (read-only):
-#   state, hp, max_hp, x, y, spawn_x, spawn_y, memory, nearby_players,
-#   aggro_range, power, random
+#   state: current entity state; change it with set_state().
+#   hp / max_hp: current and maximum entity health.
+#   x / y: current tile coordinates in the entity's room.
+#   spawn_x / spawn_y: spawn coordinates (NPC home coordinates).
+#   memory: persistent values; update them with set_memory().
+#   nearby_players: list of {id, name, x, y, level} records.
+#   aggro_range: enemy detection radius or configured NPC wander radius.
+#   power: attack power; the NPC presets do not use attacks.
+#   now_ms: current wall-clock timestamp in milliseconds.
+#   random: Python's random module.
 #
-# Actions: move(dx, dy), attack(player_id), set_state(s), speak(text),
-#          set_memory(key, val)
+# Memory keys written externally (via E-key / DialogScene):
+#   The current action key is A; E is the legacy action key.
+#   stoleGoldOnce: combat bookkeeping; this script does not read it.
+#   Combat can externally set the fleeing state.
 #
-# description:
-# Patrols near spawn in 'idle'. When a player enters aggro_range, switches
-# to 'fleeing' and runs in the opposite direction. If cornered (player
-# adjacent), panic-attacks. Returns to 'idle' once the player is safely
-# beyond 1.5× aggro_range.
-# Ideal for: goblin scouts, giant spiders, thieves, dark mages, water spirits,
-# ghosts, necromancers.
+# Memory keys used by this script:
+#   flee_from_id
+#
+# Action callbacks:
+#   move(dx, dy): request one sign-normalized, collision-checked tile step.
+#   attack(player_id): request an enemy attack; NPC presets do not use it.
+#   speak(text): emit a room system-chat message, limited to 120 characters.
+#   set_state(value): update the entity state.
+#   set_memory(key, value): persist a string, number, boolean, or None.
 
 WANDER_RADIUS = 5
 FLEE_LINES = ['Help!', 'Run!', 'Back off!', 'Eek!', 'Not today!']

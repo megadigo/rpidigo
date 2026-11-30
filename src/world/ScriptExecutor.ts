@@ -35,7 +35,8 @@ import { db } from '../firebase.ts'
 import { isPassable, getSpeedMod } from './CollisionMap.ts'
 import { getLocalPlayer } from '../player/Auth.ts'
 import type { EnemyInstance, NpcInstance } from './types.ts'
-import { EnemyRegistry } from '../registry/registries.ts'
+import { EnemyRegistry, NpcRegistry } from '../registry/registries.ts'
+import { getBehaviorSource } from './BehaviorLibrary.ts'
 import { directionFromVelocity } from '../renderer/SpriteAnim.ts'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -83,6 +84,14 @@ export function isPyodideReady(): boolean {
   return _pyodide !== null
 }
 
+export function validateBehaviorSource(source: string): void {
+  if (!source.trim() || source.length > 32_000) throw new Error('Python source must contain 1 to 32000 characters.')
+  if (!_pyodide) throw new Error('Python runtime unavailable. Reload with a working connection to validate scripts.')
+  _pyodide.globals.set('_behavior_validation_source', source)
+  try { _pyodide.runPython("compile(_behavior_validation_source, '<behavior>', 'exec')") }
+  catch (error) { throw new Error(`Python syntax error: ${String(error)}`) }
+}
+
 /**
  * Dynamically loads the Pyodide WASM runtime from CDN and registers it.
  * Safe to call multiple times — resolves immediately if already loaded.
@@ -126,6 +135,7 @@ export class ScriptExecutor {
   private _enemies = new Map<string, EnemyInstance>()
   /** Full NpcInstance data for the current room, keyed by entity id. */
   private _npcs    = new Map<string, NpcInstance>()
+  private _behaviorSources = new Map<string, string>()
 
   private _enemyUnsub: (() => void) | null = null
   private _npcUnsub:   (() => void) | null = null
@@ -144,6 +154,7 @@ export class ScriptExecutor {
     this._room = room
     this._enemies.clear()
     this._npcs.clear()
+    this._behaviorSources.clear()
 
     if (!room) return
 
@@ -308,6 +319,12 @@ export class ScriptExecutor {
     onAttack?:     (attackerId: string, targetPlayerId: string, damage: number, killerTemplateId: string) => void,
   ): void {
     const py = _pyodide!
+    const source = getBehaviorSource(kind === 'enemy' ? 'enemies' : 'npcs', entity.behaviorId)
+    if (!source) return
+    const sourceKey = `${kind}/${id}`
+    const previousSource = this._behaviorSources.get(sourceKey)
+    const changedSource = previousSource !== undefined && previousSource !== source
+    this._behaviorSources.set(sourceKey, source)
 
     // Actions collected from the script callbacks
     const actions: {
@@ -317,6 +334,7 @@ export class ScriptExecutor {
       speak?:    string
       memory?:   Record<string, unknown>
     } = {}
+    if (changedSource) actions.setState = 'idle'
 
     // Resolve power before the try block so it's in scope at the onAttack call site
     let power = (entity as EnemyInstance).power ?? 10
@@ -329,7 +347,7 @@ export class ScriptExecutor {
 
     try {
       // ── Inject read-only context ─────────────────────────────────────────
-      py.globals.set('state',          entity.state)
+      py.globals.set('state',          changedSource ? 'idle' : entity.state)
       py.globals.set('hp',             entity.hp)
       py.globals.set('max_hp',         entity.maxHp)
       py.globals.set('x',              entity.x)
@@ -347,6 +365,8 @@ export class ScriptExecutor {
           const def = EnemyRegistry.get((entity as EnemyInstance).templateId)
           aggroRange = def.aggroRange
         } catch { /* use defaults */ }
+      } else {
+        try { aggroRange = NpcRegistry.get(entity.templateId).wanderRadius } catch { /* use default */ }
       }
       py.globals.set('aggro_range', aggroRange)
       py.globals.set('power',       power)
@@ -375,7 +395,7 @@ export class ScriptExecutor {
         }
       })
 
-      py.runPython(entity.script ?? 'pass')
+      py.runPython(source)
     } catch (err) {
       console.warn(`[ScriptExecutor] ${kind} "${id}" script error:`, err)
     }
@@ -398,6 +418,7 @@ export class ScriptExecutor {
     const stateChanged = newState !== entity.state
     const hasSpeech    = !!actions.speak
     const hasAttack    = !!actions.attack
+    const memoryChanged = Object.entries(actions.memory ?? {}).some(([key, value]) => entity.memory?.[key] !== value)
 
     // ── Optimistic local cache update (avoids double-tick this frame) ────
     entity.x           = newX
@@ -409,7 +430,7 @@ export class ScriptExecutor {
     // ── Write results to Firebase ────────────────────────────────────────
     // If nothing changed and no side-effects, only update the tick timestamp
     // to avoid flooding Firebase with no-op writes.
-    if (!posChanged && !stateChanged && !hasSpeech && !hasAttack) {
+    if (!posChanged && !stateChanged && !hasSpeech && !hasAttack && !memoryChanged) {
       void update(ref(db), { [`entities/${col}/${id}/lastLogicAt`]: now })
       return
     }

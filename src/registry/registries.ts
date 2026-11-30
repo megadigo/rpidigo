@@ -6,6 +6,7 @@ import type {
   WeaponDefinition,
   ArmorDefinition,
   RecipeDefinition,
+  NpcDefinition,
 } from './types'
 
 class Registry<T extends { id: string }> {
@@ -41,3 +42,4 @@ export const ItemRegistry    = new Registry<ItemDefinition>()
 export const WeaponRegistry  = new Registry<WeaponDefinition>()
 export const ArmorRegistry   = new Registry<ArmorDefinition>()
 export const RecipeRegistry  = new Registry<RecipeDefinition>()
+export const NpcRegistry = new Registry<NpcDefinition>()

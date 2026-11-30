@@ -18,6 +18,7 @@ import { PauseScene } from './scenes/PauseScene'
 import { LevelUpScene } from './scenes/LevelUpScene'
 import { StatsScene } from './scenes/StatsScene'
 import { QuestScene } from './scenes/QuestScene'
+import { BackofficeScene } from './scenes/BackofficeScene'
 
 async function main(): Promise<void> {
   await bootstrapRegistries()
@@ -32,8 +33,12 @@ async function main(): Promise<void> {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,
     },
-    scene: [IntroScene, InstructionsScene, LoginScene, LoadingScene, GameScene, HudScene, DialogScene, InventoryScene, CraftScene, ShopScene, StorageScene, VendorScene, DeathScene, PauseScene, LevelUpScene, StatsScene, QuestScene],
+    scene: [IntroScene, InstructionsScene, LoginScene, LoadingScene, GameScene, HudScene, DialogScene, InventoryScene, CraftScene, ShopScene, StorageScene, VendorScene, DeathScene, PauseScene, LevelUpScene, StatsScene, QuestScene, BackofficeScene],
   })
 }
 
-main().catch(console.error)
+main().catch(error => {
+  console.error(error)
+  const status = document.getElementById('startup-wait')
+  if (status) status.textContent = 'Unable to start the game. Please reload and try again.'
+})

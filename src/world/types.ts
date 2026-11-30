@@ -71,7 +71,7 @@ export interface EnemyInstance {
   state: string
   executingPlayerId: string | null
   lastLogicAt: number
-  script: string
+  behaviorId: string
   memory: Record<string, unknown>
   carriedGold: number
 }
@@ -96,7 +96,7 @@ export interface NpcInstance {
   state: string
   executingPlayerId: string | null
   lastLogicAt: number
-  script: string
+  behaviorId: string
   memory: Record<string, unknown>
 }
 
@@ -169,6 +169,7 @@ export interface PlayerInstance {
   /** Overworld tile position saved when entering a room; used to restore position on re-login. */
   returnX?: number
   returnY?: number
+  homeTravelReturn?: { room: string; x: number; y: number; returnX: number; returnY: number } | null
   house: { room: string; x: number; y: number }
   /** Location of this player's death-drop loot chest, if not yet retrieved. Drives the on-screen direction arrow. */
   lastDeathLoot?: { room: string; x: number; y: number } | null

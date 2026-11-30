@@ -38,6 +38,18 @@ export interface EnemyDefinition {
   stealGold?: [number, number]
 }
 
+export interface NpcDefinition {
+  id: string
+  displayName: string
+  baseType: string
+  variant: string
+  baseHp: number
+  baseMp: number
+  wanderRadius: number
+  behaviorId: string
+  spriteFrame: string
+}
+
 export interface ZoneDefinition {
   id: string
   elevationRange: [number, number]

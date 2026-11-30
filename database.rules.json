@@ -15,7 +15,7 @@
     // ── players: each player can only write their own record ──
     "players": {
       ".read": true,
-      ".indexOn": "name",
+      ".indexOn": ["name", "online"],
       "$playerId": {
         ".write": true
       }
@@ -37,6 +37,11 @@
 
     // ── chat: readable by all, append-only per message key ──
     "chat": {
+      ".read": true,
+      ".write": true
+    },
+
+    "houseOwners": {
       ".read": true,
       ".write": true
     },

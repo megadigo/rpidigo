@@ -11,9 +11,9 @@
  * Step 11: I key opens InventoryScene (equipment + bag) as an additive overlay.
  */
 import Phaser from 'phaser'
-import { ref, onValue, update, runTransaction, get } from 'firebase/database'
+import { ref, onValue, update, runTransaction, get, onDisconnect } from 'firebase/database'
 import { db } from '../firebase.ts'
-import { TilemapRenderer, TILE_SIZE, isTileRoomExit } from '../renderer/TilemapRenderer.ts'
+import { TilemapRenderer, TILE_SIZE, isTileRoomExit, isTileImpassable, getTileEntryType } from '../renderer/TilemapRenderer.ts'
 import type { Direction } from '../renderer/SpriteAnim.ts'
 import { ANIM_FRAMES, FRAME_DURATION_MS, directionFromVelocity, getFrame, getAttackFrame } from '../renderer/SpriteAnim.ts'
 import { PlayerController } from '../player/PlayerController.ts'
@@ -40,7 +40,6 @@ import type { DeathSceneData } from './DeathScene.ts'
 import type { LevelUpSceneData } from './LevelUpScene.ts'
 import { MusicDirector } from '../audio/MusicDirector.ts'
 import { checkAndAdvanceQuestsLocally } from '../world/questUtils.ts'
-import patrolAggressive from '../scripts/enemies/patrol_aggressive.py?raw'
 
 /** Tile bounds of the 1000×1000 overworld in pixels. */
 const WORLD_PIXEL_SIZE = 1000 * TILE_SIZE
@@ -50,7 +49,7 @@ const ATTACK_ANIM_MS = 500
 
 /** DOM-overlay scenes that own input (and Esc) while active — block taps and the pause menu. */
 const PAUSE_BLOCKING_SCENES = ['DialogScene', 'InventoryScene', 'CraftScene',
-  'ShopScene', 'StorageScene', 'VendorScene', 'DeathScene', 'PauseScene', 'LevelUpScene', 'StatsScene', 'QuestScene']
+  'ShopScene', 'StorageScene', 'VendorScene', 'DeathScene', 'PauseScene', 'LevelUpScene', 'StatsScene', 'QuestScene', 'BackofficeScene']
 
 /** Shape of each entry under /presence/{room}/players/{id}. */
 interface PresenceEntry {
@@ -131,6 +130,7 @@ export class GameScene extends Phaser.Scene {
 
   /** True while the death/respawn sequence is in progress. */
   private _isDead = false
+  private _travelBusy = false
   /** Display name of the last entity that damaged the player (for DeathScene). */
   private _lastKillerName: string | null = null
   /** Tile coordinates and room where the player died (for the post-respawn loot hint). */
@@ -230,6 +230,15 @@ export class GameScene extends Phaser.Scene {
     }
 
     // On-screen inventory button emitted by HudScene
+    this.input.keyboard?.addKey(Phaser.Input.Keyboard.KeyCodes.T).on('down', () => {
+      if (document.activeElement instanceof HTMLInputElement
+        || document.activeElement instanceof HTMLTextAreaElement) return
+      if (this._isDead || this._travelBusy
+        || PAUSE_BLOCKING_SCENES.some(scene => this.scene.isActive(scene))) return
+      void this._travelHome()
+    })
+    this.game.events.on('travelHome', () => void this._travelHome())
+
     this.game.events.on('openInventory', () => {
       if (this._isDead) return
       if (this.scene.isActive('DialogScene') || this.scene.isActive('InventoryScene')) return
@@ -343,7 +352,7 @@ export class GameScene extends Phaser.Scene {
     this.events.on(
       'enterRoom',
       (data: { roomId: string; spawnNear: string }) => {
-        void this._handleEnterRoom(data.roomId, data.spawnNear)
+        void this._runRoomTransition(() => this._handleEnterRoom(data.roomId, data.spawnNear))
       },
     )
 
@@ -376,7 +385,7 @@ export class GameScene extends Phaser.Scene {
     {
       const p = getLocalPlayer()
       if (p.room !== '0') {
-        void this._restoreRoom(p.room, p.x, p.y)
+        void this._runRoomTransition(() => this._restoreRoom(p.room, p.x, p.y))
       } else {
         this._subscribePresence('0')
       }
@@ -399,12 +408,15 @@ export class GameScene extends Phaser.Scene {
       this.game.events.off('openInventory')
       this.game.events.off('openPause')
       this.game.events.off('openQuests')
+      this.game.events.off('travelHome')
       this.game.events.off('questLevelUp')
       this._flushDistanceTraveled()
     })
   }
 
   update(_time: number, delta: number): void {
+    if (this.scene.isActive('BackofficeScene')) return
+    if (this._travelBusy) return
     this.playerController.update(delta)
 
     // Death may be triggered by remote damage (PVP or another client) — the
@@ -1131,8 +1143,8 @@ export class GameScene extends Phaser.Scene {
     return { x: 2, y: 2 }
   }
 
-  private async _restoreRoom(roomId: string, spawnX: number, spawnY: number): Promise<void> {
-    await enterRoom(roomId)
+  private async _restoreRoom(roomId: string, spawnX: number, spawnY: number, alreadyLoaded = false): Promise<void> {
+    if (!alreadyLoaded) await enterRoom(roomId)
     this.tilemapRenderer.reset()
     this.playerController.teleport(spawnX, spawnY)
 
@@ -1153,6 +1165,143 @@ export class GameScene extends Phaser.Scene {
     this._subscribePresence(roomId)
     if (roomId.startsWith('dungeon_')) {
       this._musicDirector?.requestPlaylist('dungeon_dark_ambient', true)
+    }
+  }
+
+  private async _travelHome(): Promise<void> {
+    if (this._travelBusy || this._isDead
+        || PAUSE_BLOCKING_SCENES.some(scene => this.scene.isActive(scene))) return
+    if (this._roomLocked) {
+      this.events.emit('hint', 'Defeat the boss to unlock the exit!')
+      return
+    }
+    this._travelBusy = true
+    this.playerController.freeze()
+    const player = getLocalPlayer()
+    const origin = {
+      room: player.room,
+      x: Math.floor(this.playerController.px / TILE_SIZE),
+      y: Math.floor(this.playerController.py / TILE_SIZE),
+      returnX: player.returnX ?? player.house.x,
+      returnY: player.returnY ?? player.house.y + 2,
+    }
+    const returning = player.homeTravelReturn
+    const target = returning ?? {
+      room: '0', x: player.house.x, y: player.house.y + 2,
+      returnX: player.house.x, returnY: player.house.y + 2,
+    }
+    try {
+      if (target.room === '0') {
+        const [chunkX, chunkY] = tileToChunk(target.x, target.y).split('_').map(Number)
+        await ensureRadius(chunkX, chunkY, 2)
+      }
+      const presence = (await get(ref(db, `presence/${target.room}`))).val() ?? {}
+      const occupied = new Set<string>()
+      for (const group of ['players', 'enemies', 'npcs']) {
+        for (const [id, entry] of Object.entries(presence[group] ?? {})) {
+          if (group === 'players' && id === player.id) continue
+          const position = entry as { x: number; y: number }
+          occupied.add(tileKey(Math.floor(position.x), Math.floor(position.y)))
+        }
+      }
+      if (target.room === '0') exitRoom()
+      else await enterRoom(target.room)
+      const landing = this._findTravelLanding(target.x, target.y, occupied)
+      if (!landing) throw new Error('No safe landing tile nearby.')
+      if (this._isDead || getLocalPlayer().hp <= 0) throw new Error('Travel interrupted.')
+
+      const nextReturn = returning ? null : origin
+      const travelUpdate: Record<string, unknown> = {
+        [`players/${player.id}/room`]: target.room,
+        [`players/${player.id}/x`]: landing.x,
+        [`players/${player.id}/y`]: landing.y,
+        [`players/${player.id}/returnX`]: target.returnX,
+        [`players/${player.id}/returnY`]: target.returnY,
+        [`players/${player.id}/homeTravelReturn`]: nextReturn,
+        [`presence/${target.room}/players/${player.id}`]: {
+          x: landing.x, y: landing.y, name: player.name, level: player.level,
+          spriteFrame: `${player.championId}.png`, state: 'idle', direction: 'down',
+        },
+      }
+      if (origin.room !== target.room) travelUpdate[`presence/${origin.room}/players/${player.id}`] = null
+      await onDisconnect(ref(db, `presence/${target.room}/players/${player.id}`)).remove()
+      await update(ref(db), travelUpdate)
+      const current = getLocalPlayer()
+      Object.assign(current, {
+        room: target.room, x: landing.x, y: landing.y,
+        returnX: target.returnX, returnY: target.returnY, homeTravelReturn: nextReturn,
+      })
+      setLocalPlayer(current)
+      this.playerController.setReturnPosition(target.returnX, target.returnY)
+      if (target.room === '0') this._handleExitRoom(landing.x, landing.y)
+      else {
+        this._projectileSystem.destroyAll()
+        await this._restoreRoom(target.room, landing.x, landing.y, true)
+      }
+      this._prevTileX = landing.x
+      this._prevTileY = landing.y
+      this.events.emit('hint', returning ? 'Returned to your saved location.' : 'Home! Press T to return.')
+      const hud = this.scene.get('HudScene') as import('./HudScene.ts').HudScene
+      hud.showLocalMsg(returning
+        ? 'Returned to your saved position.'
+        : `Your last position was saved (${origin.x}, ${origin.y}, room ${origin.room}). Press T to return there.`)
+    } catch (error) {
+      if (origin.room === '0') {
+        const [chunkX, chunkY] = tileToChunk(origin.x, origin.y).split('_').map(Number)
+        await ensureRadius(chunkX, chunkY, 2)
+        this._handleExitRoom(origin.x, origin.y)
+      }
+      else await this._restoreRoom(origin.room, origin.x, origin.y)
+      this.events.emit('hint', error instanceof Error ? error.message : 'Travel failed. Try again.')
+    } finally {
+      this._travelBusy = false
+      if (!this._isDead) this.playerController.unfreeze()
+    }
+  }
+
+  private _findTravelLanding(x: number, y: number, occupied: Set<string>): { x: number; y: number } | null {
+    const walkable = (tileX: number, tileY: number): boolean => {
+      const tile = getTile(tileX, tileY)
+      return tileX >= 0 && tileY >= 0 && tileX < 1000 && tileY < 1000
+        && !!tile && ![tile.g, ...(tile.m ?? [])].some(isTileImpassable)
+        && !occupied.has(tileKey(tileX, tileY))
+    }
+    const safe = (tileX: number, tileY: number): boolean => {
+      if (!walkable(tileX, tileY)) return false
+      const tile = getTile(tileX, tileY)!
+      if ([tile.g, ...(tile.m ?? [])].some(type => isTileRoomExit(type)
+          || getTileEntryType(type) !== null || type.includes('stairs'))) return false
+      let canMove = false
+      for (const [offsetX, offsetY] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+        const neighbor = getTile(tileX + offsetX, tileY + offsetY)
+        if (getActiveRoom() === null && neighbor
+            && [neighbor.g, ...(neighbor.m ?? [])].some(type => getTileEntryType(type) === 'house')) return false
+        if (walkable(tileX + offsetX, tileY + offsetY)) canMove = true
+      }
+      return canMove
+    }
+    for (let radius = 0; radius <= 16; radius++) {
+      for (let offsetY = -radius; offsetY <= radius; offsetY++) {
+        for (let offsetX = -radius; offsetX <= radius; offsetX++) {
+          if (Math.max(Math.abs(offsetX), Math.abs(offsetY)) !== radius) continue
+          if (safe(x + offsetX, y + offsetY)) return { x: x + offsetX, y: y + offsetY }
+        }
+      }
+    }
+    return null
+  }
+
+  private async _runRoomTransition(transition: () => Promise<void>): Promise<void> {
+    if (this._travelBusy) return
+    this._travelBusy = true
+    this.playerController.freeze()
+    try {
+      await transition()
+    } catch {
+      this.events.emit('hint', 'Room loading failed. Try again.')
+    } finally {
+      this._travelBusy = false
+      if (!this._isDead) this.playerController.unfreeze()
     }
   }
 
@@ -1522,6 +1671,7 @@ export class GameScene extends Phaser.Scene {
    * Falls back to the enemy attack handler if no NPC is present.
    */
   private async _handleInteract(tx: number, ty: number, direction: Direction): Promise<void> {
+    if (this._travelBusy) return
     const facingOffset: Record<Direction, [number, number]> = {
       down:  [0, 1],
       up:    [0, -1],
@@ -1647,6 +1797,8 @@ export class GameScene extends Phaser.Scene {
    * Freeze the player and open the inventory/equipment overlay (Step 11).
    */
   private _openInventory(): void {
+    if (this.scene.isActive('BackofficeScene')) return
+    if (this._travelBusy) return
     this.playerController.freeze()
     this.scene.launch('InventoryScene')
     this.scene.get('InventoryScene').events.once(
@@ -1661,6 +1813,7 @@ export class GameScene extends Phaser.Scene {
    * which case the SHUTDOWN handler below simply unfreezes a discarded controller.
    */
   private _openPause(): void {
+    if (this._travelBusy) return
     this.playerController.freeze()
     this.scene.launch('PauseScene')
     this.scene.get('PauseScene').events.once(
@@ -1675,6 +1828,7 @@ export class GameScene extends Phaser.Scene {
    * or log out — same teardown pattern as the other DOM overlays.
    */
   private _openStats(): void {
+    if (this._travelBusy) return
     this.playerController.freeze()
     this.scene.launch('StatsScene')
     this.scene.get('StatsScene').events.once(
@@ -1811,7 +1965,7 @@ export class GameScene extends Phaser.Scene {
         room, x, y, spawnRoom: room, spawnX: x, spawnY: y,
         state: 'charging',
         executingPlayerId: null, lastLogicAt: 0,
-        script: patrolAggressive,
+        behaviorId: 'patrol_aggressive',
         memory: {},
         carriedGold: 0,
       }
@@ -2663,6 +2817,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Freeze the player and open the quest log overlay (Step 24). */
   private _openQuests(): void {
+    if (this._travelBusy) return
     this.playerController.freeze()
     this.scene.launch('QuestScene')
     this.scene.get('QuestScene').events.once(

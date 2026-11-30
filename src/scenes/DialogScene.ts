@@ -21,6 +21,7 @@ import { ref, get, update } from 'firebase/database'
 import { db } from '../firebase.ts'
 import { getLocalPlayer, setLocalPlayer } from '../player/Auth.ts'
 import type { PoiLayout } from '../world/types.ts'
+import { NpcRegistry } from '../registry/registries.ts'
 
 // ─── NPC profile data ─────────────────────────────────────────────────────────
 
@@ -153,11 +154,12 @@ export class DialogScene extends Phaser.Scene {
         role: 'plaque',
       }
     } else {
-      this._profile = NPC_PROFILES[data.templateId] ?? {
+      this._profile = { ...(NPC_PROFILES[data.templateId] ?? {
         displayName: 'Stranger',
         lines: ['…'],
         role: 'chat',
-      }
+      }) }
+      if (NpcRegistry.has(data.templateId)) this._profile.displayName = NpcRegistry.get(data.templateId).displayName
     }
   }
 

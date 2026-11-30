@@ -47,12 +47,17 @@
 2. ✅ In the character-selection grid, each champion portrait is rendered via `<canvas>` using `ctx.drawImage(img, 0, 0, 16, 16, 0, 0, 32, 32)` — showing only frame 0 of the entity sprite sheet, scaled 2× to 32×32.
 3. ✅ Confirm `register` writes the new player record under `/players/{id}` and presence under `/presence/0/players/{id}` in the Firebase console.
 4. ✅ Confirm `login` finds the player by name, checks the password hash, and restores the session.
+   New registration picks and loads exactly one random overworld chunk (coordinates 2–28 on each axis). Select a random-order local location without protected structures and atomically create a 5×5 grass safe zone, clearing natural terrain/obstacles if necessary. Place the house inside the zone two tiles north of the spawn. Never repeat the multi-area search or use `(500, 500)` as a fallback. The chunk transaction uses the loaded snapshot when Firebase initially supplies null from its local cache, then respects authoritative conflict retries. Buildings, exits, top-layer cover and metadata-bearing tiles are protected. A completely protected chunk reports an error rather than destroying existing houses. Registration shows loading/safe-zone/house/save stages; success starts LoadingScene and errors restore the form controls. No tile schema change or Firebase map reset is needed.
 5. ✅ **Checkpoint**: Fill in the form, press **Register**; the loading screen appears; the Firebase console shows the new player entry. Press **Login** on a second visit; the same entry is reused.
+   As soon as a valid registration starts, disable name, email, password, champion selection, submit and panel-switch buttons. Reject selection/panel changes while busy. Restore controls after a registration error; successful registration replaces the form with LoadingScene.
+   Safe-zone lookups and writes use shared `tileKey()` (four-digit padded coordinates) and `chunkKey()` helpers. Natural middle-layer objects may be cleared regardless of their combat destructibility; buildings and saved loot remain protected. Regression checks use the actual key helpers rather than unpadded mock keys.
 
 ---
 
 ## Step 3 — World Bootstrap & Sprite Exploration ✅
 *Goal: after login the player drops into a playable world rendered with real tile sprites and their chosen champion sprite, and can walk around.*
+
+Startup feedback: show `Wait a moment...` in HTML before JavaScript/Firebase registry initialization and title-screen audio loading; remove it only when the title screen is visible. Login/registration show the same status during Firebase requests and block duplicate submissions. Create the loading message, bar, and asset percentage at the start of `LoadingScene.preload()`, not after assets finish. Keep the wait message visible through world/AI preparation; show startup errors instead of waiting indefinitely.
 
 1. ✅ `LoadingScene.preload()` loads all tile spritesheets and all 8 champion spritesheets with `frameWidth: 16, frameHeight: 16`.
 2. ✅ `TilemapRenderer` uses a pool of `Phaser.GameObjects.Image` objects; each tile type maps to its spritesheet key, displayed at frame 0.
@@ -145,6 +150,8 @@
 
 ## Step 12 — House Interior Maps ✅
 *Goal: every enterable village building opens an 8×8 interior room; the player can craft and store items inside.*
+
+Personal house registration passes the actual world seed to `generateHouseRoom`; the generator mixes in house coordinates once. Do not pass the same coordinate XOR used inside the generator, which cancels the seed and produces identical layouts. Different new house locations get varied deterministic layouts while retaining required themed furniture, paired table/chairs, personal storage/vendor facilities and the clear entrance walkway. Existing Firebase interiors are not overwritten by this fix.
 
 1. ✅ Walk up to (touch) any building tile (`house_hut`, `house_cabin`, `barracks`, `chapel`, `tavern`, `workshop`) — `PlayerController._checkTileTransition()` auto-emits `'enterRoom'` with the room ID `house_${tx.padStart(4,'0')}_${ty.padStart(4,'0')}` and spawn coordinates.
 2. ✅ `GameScene` handles the event: calls `ChunkManager.enterRoom(roomId)` to load the room's tiles from Firebase, resets `TilemapRenderer`, teleports the player to `(spawnX, spawnY)`, and narrows camera bounds to `8×8` tiles.
@@ -340,17 +347,111 @@
 
 ---
 
-## Step 26 — Player Vendors & Trading 🔲
+## Step 26 - Home Teleport & Return ✅
+*Goal: press T to travel safely to the front of your house, then press T again to return to the saved location.*
+
+1. ✅ Bind `T` in `GameScene` and include it in the pause settings, How to Play screen, README, and specification. Show a clickable `T` button in the gameplay HUD (desktop and mobile), using the same travel guards as the keyboard. After successful home travel, show a local system chat message confirming the last position was saved and that pressing T returns there; confirm successful return in chat too.
+2. ✅ Save the origin room, tile coordinates, and interior overworld-exit coordinates in `players/{id}/homeTravelReturn`; the return point survives logout/login.
+   The right-side touch controls include a large `T` button matching `Q`, with pressed feedback and pointer capture; cancelling a touch does not trigger travel.
+3. ✅ Load destination chunks or the destination room before choosing a landing. Prefer two tiles south of the house; if blocked, search nearby for a walkable, unoccupied tile with a walkable cardinal neighbor. Avoid portals, stairs, and automatic house-entry tiles.
+4. ✅ The next `T` restores the saved room and position, or a safe nearby tile if it became blocked, then clears the return point. Restore interior exit coordinates, camera, music, and multiplayer presence.
+5. ✅ Freeze input during travel; ignore T while typing, dead, in an overlay, or already traveling. Dungeon boss locks prevent teleport escape. Failed loading or no safe landing keeps the saved return point and restores the origin.
+6. ✅ **Checkpoint**: explore, press T, arrive safely near home; enter the house and use storage/vendor facilities; exit and press T to resume exploration. Repeat from a dungeon/cellar and after relogging; block the preferred landing and verify a safe fallback.
+
+---
+
+## Step 27 — Player Vendors & Trading ✅
 *Goal: a player-driven economy — sell items from your house storage to other players, even while you're offline.*
 
-1. 🔲 Add `vendor?: { listings: Record<string, { itemId: string; quantity: number; price: number }>; till: number }` to `PlayerInstance` in `types.ts`. `till` holds accumulated sale proceeds, kept separate from `gold` until the owner collects it.
-2. 🔲 `HouseGen.ts`: add a `vendor_stall` furniture tile to the `player_house` layout (alongside `workbench` and the storage `chest`), placed via the existing seeded `place()` helper.
-3. 🔲 Register the `vendor_stall` tile (sprite + `_CHEST_TILES`-style interaction set) so `E` on it opens a new `VendorScene`.
-4. 🔲 `VendorScene` (DOM overlay, same pattern as `StorageScene`/`ShopScene`):
-   - **Owner view** — if `tile` is in the local player's own house room: pick item + quantity from the storage chest inventory, set a price per unit, create/update a listing; remove a listing (returns unsold quantity to the chest); **Collect** button moves `till` into `gold`.
+1. ✅ Add `vendor?: { listings: Record<string, { itemId: string; quantity: number; price: number }>; till: number }` to `PlayerInstance` in `types.ts`. `till` holds accumulated sale proceeds, kept separate from `gold` until the owner collects it.
+2. ✅ `HouseGen.ts`: add a `vendor_stall` furniture tile to the `player_house` layout (alongside `workbench` and the storage `chest`), placed via the existing seeded `place()` helper.
+3. ✅ Register the `vendor_stall` tile (sprite + `_CHEST_TILES`-style interaction set) so `A` on it opens `VendorScene`.
+4. ✅ `VendorScene` (DOM overlay, same pattern as `StorageScene`/`ShopScene`):
+   - **Owner view** — if `tile` is in the local player's own house room: pick item + quantity from the storage chest inventory, set a price per unit, create a listing; remove a listing (returns unsold quantity to the chest); **Collect** button transactionally moves `till` into `gold`.
    - **Buyer view** — if visiting another player's house: list the owner's active listings (item, qty remaining, price); **Buy** button with a quantity stepper.
-5. 🔲 Buy flow: `runTransaction` on `players/{ownerId}/vendor/listings/{listingId}` to decrement `quantity` atomically (delete the listing at 0, preventing oversell across concurrent buyers). On success, `update()`: buyer `gold -= price*qty`, buyer `inventory += item`, owner `vendor/till += price*qty`. Block buying your own stall, or with insufficient buyer gold/listing stock.
-6. 🔲 GameScene: detect "is this the local player's own house room" via `roomId === houseRoomId(player.house.x, player.house.y)` (already used for the `houseEntered` counter) to branch `VendorScene` into owner vs. buyer mode.
-7. 🔲 **Checkpoint**: Player A opens their vendor stall, lists 5 `wood` @ 3 gold each. Player B walks into A's house (A can be offline), opens the stall, buys 2 wood — B's gold drops by 6 and inventory gains 2 wood; A's listing now shows 3 remaining and `till = 6`. A later opens the stall and collects the 6 gold into their balance.
+5. ✅ Buy flow: `runTransaction` on `players/{ownerId}/vendor/listings/{listingId}` to decrement `quantity` atomically (delete the listing at 0, preventing oversell across concurrent buyers). On success, `update()`: buyer `gold -= price*qty`, buyer `inventory += item`, owner `vendor/till += price*qty`. Block buying your own stall, duplicate clicks, stale prices/items, or insufficient buyer gold/listing stock.
+6. ✅ GameScene: detect "is this the local player's own house room" via `roomId === houseRoomId(player.house.x, player.house.y)` to branch `VendorScene` into owner vs. buyer mode. Register `houseOwners/{roomId}` on registration, login, and owner entry; publish its Firebase rules so offline vendors can be found.
+7. ✅ **Checkpoint**: Player A opens their vendor stall, lists 5 `wood` @ 3 gold each. Player B walks into A's house (A can be offline), opens the stall, buys 2 wood — B's gold drops by 6 and inventory gains 2 wood; A's listing now shows 3 remaining and `till = 6`. A later opens the stall and collects the 6 gold into their balance.
 
-> ⚠️ **Schema change** — adds a new optional `vendor` field to `PlayerInstance` and a new `vendor_stall` tile to existing player houses. Per project policy, reset/regenerate affected house room data (`map/house_{tx}_{ty}`) in Firebase before testing.
+Stock reservation and payment settlement are separate Firebase operations, not a single cross-player transaction. A network failure after reservation requires checking balances/inventory before retrying.
+
+## Step 28 - Shared World Statistics ✅
+*Goal: show online/total players and revealed overworld percentage at the bottom center of the main gameplay screen.*
+
+1. ✅ Add bottom-centered Phaser HUD text using the same white, 12px monospace style as HP and Gold, visible on desktop and mobile.
+   Bottom-right coordinates use the shared white, 12px monospace HUD text style, retaining their position.
+2. ✅ Show `Online: X/Y`, where X counts player records with `online === true` via a live Firebase query and Y is total registered players, including records without an online flag. No separate Offline label is shown.
+3. ✅ Refresh total player keys and generated overworld chunk keys every 30 seconds using shallow Firebase REST reads, without downloading all map tiles. Count only chunk tiles within the 1000×1000 world; exclude interiors. This is shared world generation, not personal exploration history.
+4. ✅ Remove listeners and abort pending statistics requests on HUD shutdown. Show `...` when a count is loading or unavailable.
+5. ✅ Add `online` to the players Firebase index. Deploy with `firebase deploy --only database`; no map schema changes or map reset are required for these counters.
+6. ✅ **Checkpoint**: login/logout changes X in `Online: X/Y`; Y reflects registered players; generating new chunks updates `Revealed: 10.1%` within 30 seconds. Revealed is generated overworld tiles divided by 1,000,000, formatted with one decimal place. Both labels appear together at the bottom center with matching HP/Gold typography.
+
+## Step 29 - Backoffice ✅
+*Goal: inspect player accounts and manage offline players and game balance from Settings.*
+
+1. ✅ Logged-in `megadigo` sees **Backoffice** inside pause Settings. Other accounts do not see the entry; the scene and save handlers also check the account name. The game stays paused until returning from backoffice and resuming.
+2. ✅ Searchable player list includes name, email, champion portrait and online state. Detail view includes inventory icons/quantities, statistics, equipment, coordinates and complete record details (house, quests, counters, vendor, death loot); passwords and hashes are excluded from displayed records.
+3. ✅ Offline players can edit name/email/champion, level/XP/gold/HP/MP, primary stats and unspent points, equipment, inventory JSON and progress-counter JSON. Derived combat values are recomputed. Passwords cannot be changed in backoffice; password hashes are excluded from editable fields and displayed records.
+4. ✅ Player saves use transactions and reject online players or conflicting edits. Position edits require an existing walkable, non-portal tile with an escape neighbor, valid world/room bounds and safe overworld exit coordinates for interiors; moving clears the saved home-travel return point. Active accounts, including the admin's own session, are read-only.
+5. ✅ Numeric balance controls for existing enemies (HP/power/MP/aggro), weapons (power/level/mana/cooldown/projectiles), armor (defense/level), items (stack limit) and recipes (quantity/level) persist complete definitions under `config/extensions`. Changes apply after client restart. Existing spawned enemies retain instance values. World seed/schema and tile IDs are not editable.
+   Enemy configuration includes an AI behavior dropdown for twenty built-in Python presets (the original six plus Step 30). After Step 33, `behaviorScript` on templates stores a behavior ID, while shared Python source lives in `config/behaviors/enemies`. Generated entities store `behaviorId`, not source. Template assignment changes apply after restart/new generation; shared source edits update live.
+6. ✅ **Security limitation:** this is a convenience UI gate, not secure administrative authorization. Current custom authentication and public Firebase read/write rules do not enforce `megadigo` access; Firebase Auth/server-enforced roles are required before treating this as a protected production admin system. Existing password hashes use unsalted SHA-256. No database schema/map changes are introduced by this backoffice.
+
+## Step 30 - Expanded Enemy AI Presets ✅
+*Goal: add four patrol variants and ten distinct RPG combat behaviors using the current scripting API.*
+
+1. ✅ Add patrol_sentry (back-and-forth), patrol_perimeter (square), patrol_crossroads (four spokes) and patrol_roaming (local random waypoints). Routes stay near spawn and engage nearby players with adjacent attacks. Perimeter/crossroads advance past stalled waypoints; roaming expires unreachable destinations.
+2. ✅ Add behavior_ambusher, behavior_guardian, behavior_berserker, behavior_coward, behavior_skirmisher, behavior_circler, behavior_stalker, behavior_charger, behavior_duelist and behavior_opportunist.
+3. ✅ Expose all fourteen new scripts in backoffice AI selection alongside the original six. Default template assignments are now matched to archetypes as detailed in Step 31; existing spawned enemies remain unchanged. Saves apply to newly generated enemies after clients restart; no map reset is required.
+4. ✅ Persist memory-only executor updates so stationary wind-ups, retreat timers and patrol waypoints survive ownership changes/reloads. Preserve timestamp-only writes when memory is unchanged.
+5. ✅ Use only existing move/adjacent attack/state/scalar-memory callbacks and now_ms timing. These presets add no ranged attacks, healing, summoning, speed boosts or damage multipliers. Berserker increases pursuit radius at low HP; charger pauses then commits to a saved target position at normal movement speed.
+6. ✅ Run `python scripts/test-enemy-behaviors.py` for multi-tick patrol, attack-range, retreat, targeting, timer and target-loss checks; compile with `npm run build`.
+
+## Step 31 - Archetype-Based Default Enemy AI ✅
+*Goal: assign fitting behavior defaults to the 37 existing enemy templates without changing combat values or loot.*
+
+1. ✅ Patrols: crab/scorpion sentries; river troll/dark knight perimeter guards; goblin scout/skeleton crossroads scouts; wolf/corrosive slime local roamers.
+2. ✅ Predators: dire wolf/giant scorpion/ghost stalkers; venomous spider/sand worm ambushers; snapping crab/enraged water spirit circlers.
+3. ✅ Fighters: bandit opportunist, bandit captain/death knight duelists, goblin raider/dark mage skirmishers, desert raider charger, cave troll/Dragon Lord berserkers.
+4. ✅ Defenders: treant, warlock, armoured zombie and arch necromancer guardians. Vulnerable spider, water spirit and necromancer retreat when wounded.
+5. ✅ Preserve original weak-rat/thief flee, giant-rat retaliation, mummy/zombie persistent pursuit, basic-slime territorial behavior and wraith aggression. Cellar rats retain their explicit patrol_chase override; tombstone hordes retain their event behavior.
+6. ✅ Keep IDs, stats, loot, special abilities and backoffice overrides unchanged. All fourteen new presets have at least one default assignment. Newly generated enemies receive defaults after deploying/restarting; existing Firebase entities keep their saved scripts. No map schema change or reset is required.
+
+## Step 32 - Backoffice Configuration Tables ✅
+*Goal: edit all registry entries in category tables and save changes together.*
+
+1. ✅ Replace configuration category/entry combobox navigation with six tables: enemies, weapons, armors, items, recipes and NPCs, plus enemy/NPC Python source tables (Step 33). Each template row includes a frame-zero image, read-only ID and editable fields. Recipe images use the crafted output; larger enemy frames are scaled correctly.
+2. ✅ Use text inputs for names, number inputs for balance values, a checkbox for item stacking, and dropdowns for enemy speed/AI, weapon type, armor slot, recipe station/output. Preserve custom AI and unknown existing selections until explicitly changed.
+3. ✅ A single **Save all changes** button at the bottom validates every edit and commits template and script rows atomically under `config`. Preserve unchanged fields, unedited entries and unrelated remote changes. Conflicting edited fields abort the entire save; errors leave drafts available.
+4. ✅ Disable form controls while saving; warn before closing/reloading configuration or switching to a player with unsaved configuration edits. Tables scroll horizontally within their own containers on mobile, without page overflow.
+5. ✅ Existing player detail editing and its offline/password restrictions remain unchanged. Configuration still applies after clients restart, and does not rewrite spawned entities or require a map reset. The existing UI-only administrator security limitation remains.
+
+## Step 33 - Database Behaviors & Configurable NPCs ✅
+*Goal: store shared enemy/NPC Python source in Firebase, edit it in backoffice, and give NPCs distinct role-based routines.*
+
+1. ✅ Initialize `config/behaviors/{enemies|npcs}/{behaviorId}` records with `{ name, source }`, seeding missing defaults without overwriting saved custom scripts. Local Python files are bootstrap defaults/test fixtures; runtime resolves database source using entity `behaviorId` and subscribes to live library updates.
+2. ✅ Remove embedded entity `script` fields. Enemy template `behaviorScript` now contains an ID, and NPC templates contain `behaviorId`. Update overworld, dungeon, cellar, horde and village generation; preserve cellar/horde special assignments.
+3. ✅ Add eight NPC templates and their registry: social villagers, gossipers, fishermen, hunters, stationary market vendors, guard-route guards, healer attendants and following dogs. Spawn village healers, use configured dialogue names and expose HP/MP/wander radius/name/behavior controls in backoffice. Shopping/healing remain interaction-scene actions.
+4. ✅ Add ten NPC routines: stationary, greeter, gossip, vendor, healer, guard_route, hunter, fisherman, social_wander and escort. Retain wander and dog_follow for twelve NPC scripts total. Speech is cooldown-limited; no NPC attacks are introduced. Dogs keep the existing follow interaction and five-minute timeout.
+5. ✅ Source tables show each script on one row with ID/name and a large, always-visible Python editor. Syntax-check edited source with Pyodide compile before atomic saving. Script edits update existing behavior references live and restart local script state from idle; template assignments/stats require new generation/client restart. No Python body executes during validation.
+6. ✅ **Security limitation:** syntax validation is not sandboxing. Trusted source only; current public Firebase rules and UI-only megadigo gate cannot protect executable code. Production requires server-enforced roles and runtime isolation/resource limits. Infinite loops/imports in malicious Python can compromise or freeze clients.
+7. ✅ **Schema reset before testing:** delete/reset Firebase Realtime Database `map`, clear `entities` and `presence`, and load the game again to regenerate behavior-ID entities. Clear or replace old enemy override `behaviorScript` fields that contain Python source; other settings need not be removed. Do not create recovery/migration scripts. This feature does not automatically delete live data.
+8. ✅ Verify with `python scripts/test-enemy-behaviors.py`, focused database-library/runtime/save tests and `npm run build`.
+
+> **Personal houses after a map reset:** register a fresh test player to generate the current personal-house furniture layout, including the vendor stall.
+
+## Step 34 - Documented Script Editors ✅
+*Goal: make every behavior's API and purpose clear directly in its editable Python source.*
+
+1. ✅ All 32 enemy/NPC defaults include Description, Injected globals (read-only), Memory keys written externally (via E-key / DialogScene), memory keys used, and Action callbacks sections. Clarify that A is the current action key and E is legacy; dog follow documents its externally initialized player ID and interaction timestamp.
+2. ✅ Show a single row per script with ID/name in the first column and a wide, at least 400px-high text editor in the second. No collapsible editor or script selection is needed; retain horizontal scrolling on mobile and the shared bottom Save button.
+3. ✅ Older/custom database source with missing headers gets documentation prepended for display while preserving its code. Save all changes persists the documented source after syntax validation. Existing fully documented source is unchanged and headers are not duplicated. No map/schema reset is required for this presentation/comment update.
+4. ✅ Verify all source headers and behavior tests with `python scripts/test-enemy-behaviors.py`; check documentation preservation, editor layout and `npm run build`.
+
+## Step 35 - CodeMirror Python Editors ✅
+*Goal: add Python syntax highlighting and code editing tools to backoffice scripts.*
+
+1. ✅ Replace all script textareas with CodeMirror editors, preserving each ID/name row and 400px editor height. Enable Python syntax colors, line numbers, bracket matching, undo/redo and four-space Tab/automatic indentation.
+2. ✅ Read editor documents directly for Save all changes, preserving whitespace and existing Pyodide syntax validation, conflict checks and atomic Firebase writes. Track document edits for discard warnings and lock editors during saves; failed saves retain drafts.
+3. ✅ Destroy editors before replacing configuration/player views and on backoffice shutdown. Keep mobile tables horizontally scrollable without page overflow.
+4. ✅ Bundle CodeMirror dependencies with Vite; Amen.pt only needs the uploaded contents of dist, including assets. No editor server, external CodeMirror CDN, database schema change or map reset is needed.

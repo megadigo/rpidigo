@@ -3,17 +3,18 @@
  * Passwords are stored as SHA-256 hashes (Web Crypto API).
  */
 import { db } from '../firebase.ts'
-import { ref, get, set, update, query, orderByChild, equalTo, onDisconnect, serverTimestamp } from 'firebase/database'
+import { ref, get, set, update, query, orderByChild, equalTo, onDisconnect, serverTimestamp, runTransaction } from 'firebase/database'
 import type { PlayerInstance } from '../world/types.ts'
-import { sha256 } from '../world/utils.ts'
+import { sha256, tileKey, chunkKey } from '../world/utils.ts'
 import { ensureWorldReady } from '../world/WorldBootstrap.ts'
-import { isPassable } from '../world/CollisionMap.ts'
-import { ensureChunk, setTile, overworldTilePath } from '../world/ChunkManager.ts'
+import { ensureChunk, exitRoom, setTile } from '../world/ChunkManager.ts'
 import { CHUNK_SIZE } from '../world/ChunkGen.ts'
-import { generateHouseRoom } from '../world/HouseGen.ts'
+import { generateHouseRoom, houseRoomId } from '../world/HouseGen.ts'
 import { applyDerivedCombatStats } from '../world/playerStats.ts'
 import type { TileData } from '../world/types.ts'
 import { getFirstQuestsByCategory } from '../data/quests.ts'
+import { TileRegistry } from '../registry/registries.ts'
+import { getTileEntryType, isTileRoomExit } from '../renderer/TilemapRenderer.ts'
 let _localPlayer: PlayerInstance | null = null
 
 export function getLocalPlayer(): PlayerInstance {
@@ -31,8 +32,10 @@ export async function register(
   email: string,
   password: string,
   championId: string,
+  onProgress: (message: string) => void = () => {},
 ): Promise<PlayerInstance> {
-  await ensureWorldReady()
+  onProgress('Connecting to the world...')
+  const { seed } = await ensureWorldReady()
 
   const hash = await sha256(password)
   const id = `player_${Date.now()}_${Math.floor(Math.random() * 0xffff).toString(16)}`
@@ -42,11 +45,7 @@ export async function register(
   const existing = await get(nameQ)
   if (existing.exists()) throw new Error('Name already taken.')
 
-  // Find a passable spawn point
-  const { x, y } = await findSpawnPoint()
-
-  // Place house tile near spawn
-  const housePos = findHousePosition(x, y)
+  const { x, y, housePos } = await findSpawnAndHouse(onProgress)
 
   // Build initial tutorial quests — first quest in each category
   const now = Date.now()
@@ -77,21 +76,17 @@ export async function register(
   }
   applyDerivedCombatStats(player)
 
-  // Ensure the chunk is generated before placing the house tile so that
-  // chunk generation cannot overwrite it afterwards.
-  await ensureChunk(Math.floor(housePos.x / CHUNK_SIZE), Math.floor(housePos.y / CHUNK_SIZE))
-  const houseTile: TileData = { g: 'grass', m: ['house_hut'] }
-  await set(ref(db, overworldTilePath(housePos.x, housePos.y)), houseTile)
-  setTile(housePos.x, housePos.y, houseTile)
-
   // Generate and persist the personal house interior (workbench + storage chest)
-  const houseRoom = generateHouseRoom(housePos.x, housePos.y, housePos.x * 73856093 ^ housePos.y * 19349663, 'player_house')
+  onProgress('Preparing your house...')
+  const houseRoom = generateHouseRoom(housePos.x, housePos.y, seed, 'player_house')
   const roomTiles: Record<string, unknown> = {}
   for (const [k, t] of houseRoom.tiles) roomTiles[`map/${houseRoom.roomId}/${k}`] = t
   if (Object.keys(roomTiles).length) await update(ref(db), roomTiles)
 
   // Write player
+  onProgress('Saving your character...')
   await set(ref(db, `players/${id}`), player)
+  await set(ref(db, `houseOwners/${houseRoom.roomId}`), id)
 
   // Write presence
   await set(ref(db, `presence/0/players/${id}`), {
@@ -135,6 +130,8 @@ export async function login(name: string, password: string): Promise<PlayerInsta
   const prevDef   = player.totalDefense
   applyDerivedCombatStats(player)
 
+  await set(ref(db, `houseOwners/${houseRoomId(player.house.x, player.house.y)}`), player.id)
+
   // Mark online
   await set(ref(db, `players/${player.id}/online`), true)
   await set(ref(db, `presence/0/players/${player.id}`), {
@@ -172,26 +169,64 @@ export async function logout(): Promise<void> {
   _localPlayer = null
 }
 
-async function findSpawnPoint(): Promise<{ x: number; y: number }> {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const x = 50 + Math.floor(Math.random() * 900)
-    const y = 50 + Math.floor(Math.random() * 900)
-    if (isPassable(x, y)) return { x, y }
-  }
-  // Fallback — guaranteed grass area near centre
-  return { x: 500, y: 500 }
-}
-
-function findHousePosition(spawnX: number, spawnY: number): { x: number; y: number } {
-  for (let r = 1; r <= 5; r++) {
-    for (let dx = -r; dx <= r; dx++) {
-      for (let dy = -r; dy <= r; dy++) {
-        if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue
-        const hx = spawnX + dx
-        const hy = spawnY + dy
-        if (isPassable(hx, hy)) return { x: hx, y: hy }
-      }
+async function findSpawnAndHouse(onProgress: (message: string) => void = () => {}): Promise<{ x: number; y: number; housePos: { x: number; y: number } }> {
+  exitRoom()
+  const chunkX = 2 + Math.floor(Math.random() * 27)
+  const chunkY = 2 + Math.floor(Math.random() * 27)
+  onProgress('Loading your starting area...')
+  await ensureChunk(chunkX, chunkY)
+  const chunkRef = ref(db, `map/0/${chunkKey(chunkX, chunkY)}`)
+  const snapshot = await get(chunkRef)
+  const initialTiles = snapshot.val() as Record<string, TileData> | null
+  if (!initialTiles) throw new Error('Starting area could not be loaded. Check your connection.')
+  const candidates: { x: number; y: number }[] = []
+  for (let x = chunkX * CHUNK_SIZE + 2; x < (chunkX + 1) * CHUNK_SIZE - 2; x++) {
+    for (let y = chunkY * CHUNK_SIZE + 3; y < (chunkY + 1) * CHUNK_SIZE - 1; y++) {
+      candidates.push({ x, y })
     }
   }
-  return { x: spawnX + 1, y: spawnY }
+  for (let index = candidates.length - 1; index > 0; index--) {
+    const swapIndex = Math.floor(Math.random() * (index + 1))
+    ;[candidates[index], candidates[swapIndex]] = [candidates[swapIndex], candidates[index]]
+  }
+  const protectedTile = (tile: TileData | undefined): boolean => {
+    if (!tile || tile.metadata || tile.t) return true
+    const types = [tile.g, ...(tile.m ?? [])]
+    if (types.some(type => getTileEntryType(type) !== null || isTileRoomExit(type) || type.includes('stairs'))) return true
+    return (tile.m ?? []).some(type => {
+      try { return !TileRegistry.get(type).spriteFrame.startsWith('World/Nature/') } catch { return true }
+    })
+  }
+  onProgress('Creating a safe area for your character...')
+  let spawn: { x: number; y: number } | null = null
+  const result = await runTransaction(chunkRef, (current: Record<string, TileData> | null) => {
+    const tiles = current ?? initialTiles
+    spawn = null
+    for (const candidate of candidates) {
+      let protectedArea = false
+      for (let offsetX = -2; offsetX <= 2; offsetX++) {
+        for (let offsetY = -3; offsetY <= 1; offsetY++) {
+          if (protectedTile(tiles[tileKey(candidate.x + offsetX, candidate.y + offsetY)])) protectedArea = true
+        }
+      }
+      if (protectedArea) continue
+      spawn = candidate
+      const next = { ...tiles }
+      for (let offsetX = -2; offsetX <= 2; offsetX++) {
+        for (let offsetY = -3; offsetY <= 1; offsetY++) {
+          next[tileKey(candidate.x + offsetX, candidate.y + offsetY)] = { g: 'grass' }
+        }
+      }
+      next[tileKey(candidate.x, candidate.y - 2)] = { g: 'grass', m: ['house_hut'] }
+      return next
+    }
+    return undefined
+  }, { applyLocally: false })
+  const position = spawn as { x: number; y: number } | null
+  if (!result.committed || !position) throw new Error('This starting area is fully occupied by protected structures. No existing houses were changed.')
+  for (const [key, tile] of Object.entries(result.snapshot.val() as Record<string, TileData>)) {
+    const [x, y] = key.split('_').map(Number)
+    setTile(x, y, tile)
+  }
+  return { ...position, housePos: { x: position.x, y: position.y - 2 } }
 }

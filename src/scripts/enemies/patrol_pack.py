@@ -1,19 +1,32 @@
-# patrol_pack.py — Pack coward: passive alone, aggressive when provoked
+# patrol_pack.py
+# Description:
+#   Remain passive until HP drops, then retaliate and pursue visible players.
 #
 # Injected globals (read-only):
-#   state, hp, max_hp, x, y, spawn_x, spawn_y, memory, nearby_players,
-#   aggro_range, power, random
+#   state: current entity state; change it with set_state().
+#   hp / max_hp: current and maximum entity health.
+#   x / y: current tile coordinates in the entity's room.
+#   spawn_x / spawn_y: spawn coordinates (NPC home coordinates).
+#   memory: persistent values; update them with set_memory().
+#   nearby_players: list of {id, name, x, y, level} records.
+#   aggro_range: enemy detection radius or configured NPC wander radius.
+#   power: attack power; the NPC presets do not use attacks.
+#   now_ms: current wall-clock timestamp in milliseconds.
+#   random: Python's random module.
 #
-# Actions: move(dx, dy), attack(player_id), set_state(s), speak(text),
-#          set_memory(key, val)
+# Memory keys written externally (via E-key / DialogScene):
+#   The current action key is A; E is the legacy action key.
+#   None required; this script manages its own persistent memory.
 #
-# description:
-# In 'idle' the entity patrols passively and NEVER initiates combat.
-# It stores its HP each tick (last_hp in memory). The moment HP drops
-# (player landed a hit), it switches to 'alerted' and aggressively chases
-# the nearest player — simulating pack courage: the fight started, so it
-# joins. De-aggros only when no players are visible.
-# Ideal for: weak bandits, cowardly humanoids that gain courage in a brawl.
+# Memory keys used by this script:
+#   last_hp
+#
+# Action callbacks:
+#   move(dx, dy): request one sign-normalized, collision-checked tile step.
+#   attack(player_id): request an enemy attack; NPC presets do not use it.
+#   speak(text): emit a room system-chat message, limited to 120 characters.
+#   set_state(value): update the entity state.
+#   set_memory(key, value): persist a string, number, boolean, or None.
 
 WANDER_RADIUS = 4
 ALERT_LINES = ["You'll pay for that!", 'Get them!', 'Attack!', 'For the pack!']

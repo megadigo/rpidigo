@@ -216,11 +216,11 @@ function makeEnemy(
   hp: number,
   power: number,
 ): EnemyInstance {
-  let script = 'pass'
+  let behaviorId = 'patrol_only'
   let carriedGold = 0
   try {
     const def = EnemyRegistry.get(templateId)
-    script = def.behaviorScript
+    behaviorId = def.behaviorScript
     carriedGold = rollEnemyInitialCarriedGold(def.lootTable)
   } catch { /* fallback */ }
 
@@ -232,7 +232,7 @@ function makeEnemy(
     state: 'idle',
     executingPlayerId: null,
     lastLogicAt: 0,
-    script,
+    behaviorId,
     memory: {},
     carriedGold,
   }

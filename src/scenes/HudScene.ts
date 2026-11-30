@@ -4,13 +4,14 @@
  * Step 7: proximity chat panel — press Enter to focus input, Enter to send, Esc to close.
  */
 import Phaser from 'phaser'
-import { ref, onValue, push, remove, update } from 'firebase/database'
+import { ref, onValue, push, remove, update, query, orderByChild, equalTo } from 'firebase/database'
 import { db } from '../firebase.ts'
 import { getLocalPlayer, setLocalPlayer } from '../player/Auth.ts'
 import { xpForLevel } from '../world/utils.ts'
 import { virtualInput } from '../input/VirtualInput.ts'
 import type { PlayerInstance } from '../world/types.ts'
 import { checkAndAdvanceQuestsLocally } from '../world/questUtils.ts'
+import { CHUNK_SIZE } from '../world/ChunkGen.ts'
 
 /** Chebyshev tile radius — messages outside this range are hidden. */
 const CHAT_RANGE  = 15
@@ -51,6 +52,12 @@ export class HudScene extends Phaser.Scene {
 
   /** Unsubscribe for the /players/{id} stat listener (remote HP/MP/gold/etc.). */
   private _playerUnsub: (() => void) | null = null
+  private _onlineUnsub: (() => void) | null = null
+  private _worldStatsText: Phaser.GameObjects.Text | null = null
+  private _worldStatsAbort: AbortController | null = null
+  private _onlineCount: number | null = null
+  private _playerCount: number | null = null
+  private _discoveredTiles: number | null = null
 
   private _renderTimer = 0
   private _lastRenderX = -1
@@ -70,6 +77,7 @@ export class HudScene extends Phaser.Scene {
 
   private _questBtnEl:   HTMLButtonElement | null = null
   private _questBtnStyle: HTMLStyleElement | null = null
+  private _travelBtnEl: HTMLButtonElement | null = null
 
   /** Bound Enter-key handler so it can be removed on shutdown. */
   private _enterHandler!: (e: KeyboardEvent) => void
@@ -91,7 +99,7 @@ export class HudScene extends Phaser.Scene {
     this.mpText   = this.add.text(300, 3, '', style).setDepth(101)
     this.goldText = this.add.text(440, 3, '', style).setDepth(101)
     this.xpText   = this.add.text(560, 3, '', { ...style, color: '#aaddff' }).setDepth(101)
-    this.posText  = this.add.text(this.scale.width - 6, this.scale.height - 4, '', { ...style, fontSize: '10px', color: '#777777' })
+    this.posText  = this.add.text(this.scale.width - 6, this.scale.height - 4, '', style)
       .setOrigin(1, 1).setDepth(101)
 
     this._buildChatPanel()
@@ -100,6 +108,7 @@ export class HudScene extends Phaser.Scene {
     this._buildMusicPanel()
     this._buildMenuBtn()
     this._buildQuestBtn()
+    this._buildWorldStats(style)
     this._subscribeChat(player.room)
     this._subscribePlayer(player.id)
 
@@ -361,7 +370,7 @@ export class HudScene extends Phaser.Scene {
         transition: background 0.08s;
       }
       #dpad-inventory.pressed { background: rgba(100,180,255,0.3); }
-      #dpad-quest {
+      #dpad-quest, #dpad-travel {
         width:  clamp(42px, 10vmin, 56px);
         height: clamp(42px, 10vmin, 56px);
         border-radius: 8px;
@@ -373,7 +382,7 @@ export class HudScene extends Phaser.Scene {
         cursor: pointer; touch-action: none;
         transition: background 0.08s;
       }
-      #dpad-quest.pressed { background: rgba(255,221,136,0.3); }
+      #dpad-quest.pressed, #dpad-travel.pressed { background: rgba(255,221,136,0.3); }
 
       #chat-panel { width: clamp(180px, 40vw, 280px) !important; bottom: 8px !important; }
       #chat-log   { max-height: clamp(56px, 12vh, 90px) !important; font-size: 14px !important; }
@@ -391,6 +400,7 @@ export class HudScene extends Phaser.Scene {
         <button id="dpad-action">A</button>
         <button id="dpad-inventory">I</button>
         <button id="dpad-quest">Q</button>
+        <button id="dpad-travel" title="Teleport home / return (T)" aria-label="Teleport home / return to saved location">T</button>
       </div>`
     document.body.appendChild(this._dpadWrap)
 
@@ -481,6 +491,17 @@ export class HudScene extends Phaser.Scene {
       this.game.events.emit('openQuests')
     })
     questBtn.addEventListener('pointercancel', () => questBtn.classList.remove('pressed'))
+    const travelBtn = this._dpadWrap.querySelector('#dpad-travel') as HTMLElement
+    travelBtn.addEventListener('pointerdown', (event) => {
+      travelBtn.setPointerCapture(event.pointerId)
+      travelBtn.classList.add('pressed')
+    })
+    travelBtn.addEventListener('pointerup', () => {
+      if (!travelBtn.classList.contains('pressed')) return
+      travelBtn.classList.remove('pressed')
+      this.game.events.emit('travelHome')
+    })
+    travelBtn.addEventListener('pointercancel', () => travelBtn.classList.remove('pressed'))
   }
 
   private _buildMusicPanel(): void {
@@ -616,14 +637,15 @@ export class HudScene extends Phaser.Scene {
   private _buildQuestBtn(): void {
     this._questBtnStyle = document.createElement('style')
     this._questBtnStyle.textContent = `
-      #hud-quest {
+      #hud-quest, #hud-travel {
         position: fixed; top: 2px; right: 70px; z-index: 102;
         background: transparent; border: 1px solid rgba(255,255,255,0.25);
         color: rgba(255,255,255,0.5); font-family: monospace;
         font-size: 11px; padding: 0 5px; line-height: 16px;
         cursor: pointer; user-select: none;
       }
-      #hud-quest:hover { border-color: #fff; color: #fff; }
+      #hud-travel { right: 94px; width: 22px; height: 18px; }
+      #hud-quest:hover, #hud-travel:hover { border-color: #fff; color: #fff; }
     `
     document.head.appendChild(this._questBtnStyle)
 
@@ -634,9 +656,77 @@ export class HudScene extends Phaser.Scene {
     document.body.appendChild(this._questBtnEl)
 
     this._questBtnEl.addEventListener('click', () => this.game.events.emit('openQuests'))
+    this._travelBtnEl = document.createElement('button')
+    this._travelBtnEl.id = 'hud-travel'
+    this._travelBtnEl.textContent = 'T'
+    this._travelBtnEl.title = 'Teleport home / return to saved location (T)'
+    this._travelBtnEl.setAttribute('aria-label', this._travelBtnEl.title)
+    document.body.appendChild(this._travelBtnEl)
+    this._travelBtnEl.addEventListener('click', () => this.game.events.emit('travelHome'))
+  }
+
+  private _buildWorldStats(style: Phaser.Types.GameObjects.Text.TextStyle): void {
+    this._onlineCount = this._playerCount = this._discoveredTiles = null
+    this._worldStatsText = this.add.text(this.scale.width / 2, this.scale.height - 4, '', style)
+      .setOrigin(0.5, 1).setDepth(101)
+    this._renderWorldStats()
+    this._onlineUnsub = onValue(query(ref(db, 'players'), orderByChild('online'), equalTo(true)), snapshot => {
+      this._onlineCount = snapshot.size
+      this._renderWorldStats()
+    }, () => {
+      this._onlineCount = null
+      this._renderWorldStats()
+    })
+    void this._refreshWorldStats()
+    this.time.addEvent({ delay: 30_000, loop: true, callback: () => void this._refreshWorldStats() })
+  }
+
+  private async _refreshWorldStats(): Promise<void> {
+    if (this._worldStatsAbort) return
+    const controller = new AbortController()
+    this._worldStatsAbort = controller
+    try {
+      const readKeys = async (path: string): Promise<string[]> => {
+        const response = await fetch(`${ref(db, path).toString()}.json?shallow=true`, { signal: controller.signal })
+        if (!response.ok) throw new Error('World statistics unavailable')
+        return Object.keys(await response.json() ?? {})
+      }
+      const [players, chunks] = await Promise.all([readKeys('players'), readKeys('map/0')])
+      if (controller.signal.aborted) return
+      this._playerCount = players.length
+      this._discoveredTiles = 0
+      for (const key of chunks) {
+        if (!/^\d+_\d+$/.test(key)) continue
+        const [chunkX, chunkY] = key.split('_').map(Number)
+        const width = Math.max(0, Math.min(CHUNK_SIZE, 1000 - chunkX * CHUNK_SIZE))
+        const height = Math.max(0, Math.min(CHUNK_SIZE, 1000 - chunkY * CHUNK_SIZE))
+        this._discoveredTiles += width * height
+      }
+      this._renderWorldStats()
+    } catch {
+      if (!controller.signal.aborted) {
+        this._playerCount = this._discoveredTiles = null
+        this._renderWorldStats()
+      }
+    } finally {
+      if (this._worldStatsAbort === controller) this._worldStatsAbort = null
+    }
+  }
+
+  private _renderWorldStats(): void {
+    if (!this._worldStatsText) return
+    const format = (count: number | null) => count === null ? '...' : count.toLocaleString()
+    const revealed = this._discoveredTiles === null
+      ? '...' : `${Math.min(100, Math.max(0, this._discoveredTiles / 1_000_000 * 100)).toFixed(1)}%`
+    this._worldStatsText.setText(`Online: ${format(this._onlineCount)}/${format(this._playerCount)}   Revealed: ${revealed}`)
   }
 
   private _teardown(): void {
+    this._onlineUnsub?.()
+    this._onlineUnsub = null
+    this._worldStatsAbort?.abort()
+    this._worldStatsText?.destroy()
+    this._worldStatsText = null
     document.removeEventListener('keydown', this._enterHandler)
     if (this._chatUnsub)   { this._chatUnsub();   this._chatUnsub   = null }
     if (this._playerUnsub) { this._playerUnsub(); this._playerUnsub = null }
@@ -653,6 +743,7 @@ export class HudScene extends Phaser.Scene {
     this._menuStyle?.remove()
     this._questBtnEl?.remove()
     this._questBtnStyle?.remove()
+    this._travelBtnEl?.remove()
     // Release all virtual inputs so nothing stays stuck after scene teardown
     virtualInput.up = virtualInput.down = virtualInput.left = virtualInput.right = virtualInput.action = false
   }

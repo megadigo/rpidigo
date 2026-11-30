@@ -66,6 +66,7 @@ export class IntroScene extends Phaser.Scene {
       </div>
     `
     document.body.appendChild(overlay)
+    document.getElementById('startup-wait')?.remove()
 
     this._ambientSound = this.sound.add('intro_ambient', { loop: true, volume: 0.4 })
     this._ambientSound.play()

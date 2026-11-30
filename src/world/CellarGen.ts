@@ -9,7 +9,6 @@
 import type { TileData, EnemyInstance } from './types.ts'
 import { mulberry32, seededRandInt, tileKey, rollEnemyInitialCarriedGold } from './utils.ts'
 import { EnemyRegistry } from '../registry/registries.ts'
-import patrolChase from '../scripts/enemies/patrol_chase.py?raw'
 
 export const CELLAR_ROOM_SIZE = 20
 const CHEST_SPAWN_PROBABILITY = 0.7
@@ -139,7 +138,7 @@ function _makeRat(id: string, room: string, x: number, y: number): EnemyInstance
     lastLogicAt: 0,
     // Cellar rats are more aggressive than overworld rats (which use
     // patrol_flee and run away): they actively hunt the player on sight.
-    script: patrolChase,
+    behaviorId: 'patrol_chase',
     memory: {},
     carriedGold,
   }

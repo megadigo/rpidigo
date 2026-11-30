@@ -19,8 +19,7 @@
  */
 import type { TileData, NpcInstance } from './types.ts'
 import { mulberry32, seededRandInt, tileKey } from './utils.ts'
-import npcWander   from '../scripts/npcs/wander.py?raw'
-import dogFollow   from '../scripts/npcs/dog_follow.py?raw'
+import { NpcRegistry } from '../registry/registries.ts'
 
 const _V_PREFIXES = ['Mill', 'Oak', 'Stone', 'River', 'Iron', 'Silver', 'Gold', 'Frost', 'Green', 'Shadow', 'Wind', 'Thorn', 'Bright', 'Elm', 'Ash']
 const _V_SUFFIXES = ['brook', 'haven', 'wood', 'ford', 'shire', 'vale', 'hollow', 'bridge', 'crest', 'field', 'moor', 'dale', 'ridge', 'cross', 'gate']
@@ -201,6 +200,7 @@ export function generateVillage(
     npcs.push(makeNpc(`npc_${villageId}_${i}`, profile, 'villager', profile.replace('villager_', ''), nx, ny, villageId))
   }
   npcs.push(makeNpc(`npc_${villageId}_merchant`, 'merchant_standard', 'merchant', 'standard', originX + 2, originY - 2, villageId))
+  npcs.push(makeNpc(`npc_${villageId}_healer`, 'healer_standard', 'healer', 'standard', originX - 2, originY - 2, villageId))
   const guardCount = seededRandInt(rand, 1, 2)
   for (let g = 0; g < guardCount; g++) {
     const gx = originX + dirs[g].dx * (pathLengths[g] - 1)
@@ -212,7 +212,7 @@ export function generateVillage(
   if (rand() < 0.5) {
     const dogX = originX + seededRandInt(rand, -3, 3)
     const dogY = originY + seededRandInt(rand, -3, 3)
-    npcs.push(makeNpc(`npc_${villageId}_dog`, 'dog', 'dog', 'standard', dogX, dogY, villageId, dogFollow))
+    npcs.push(makeNpc(`npc_${villageId}_dog`, 'dog', 'dog', 'standard', dogX, dogY, villageId))
   }
 
   return { tiles, npcs, buildingPositions }
@@ -226,21 +226,21 @@ function makeNpc(
   x: number,
   y: number,
   villageId: string,
-  script = npcWander,
 ): NpcInstance {
+  const definition = NpcRegistry.get(templateId)
   return {
     id,
     templateId,
     baseType,
     variant,
-    hp: 80, maxHp: 80, mp: 0, maxMp: 0, power: 0,
+    hp: definition.baseHp, maxHp: definition.baseHp, mp: definition.baseMp, maxMp: definition.baseMp, power: 0,
     room: '0', x, y, homeX: x, homeY: y,
     villageId,
     zoneId: 'plains',
     state: 'idle',
     executingPlayerId: null,
     lastLogicAt: 0,
-    script,
+    behaviorId: definition.behaviorId,
     memory: {},
   }
 }

@@ -112,7 +112,7 @@ function rollEnemy(
   for (const e of table) { roll -= e.weight; if (roll <= 0) { picked = e; break } }
 
   let base = picked.id, variant = 'standard'
-  let hp = 40, power = 10, script = 'pass'
+  let hp = 40, power = 10, behaviorId = 'patrol_only'
   let carriedGold = 0
   try {
     const def = EnemyRegistry.get(picked.id)
@@ -120,7 +120,7 @@ function rollEnemy(
     variant = def.variant
     hp     = def.baseHp
     power  = def.basePower
-    script = def.behaviorScript
+    behaviorId = def.behaviorScript
     carriedGold = rollEnemyInitialCarriedGold(def.lootTable, rand)
   } catch { /* unknown template — keep fallback values */ }
 
@@ -135,7 +135,7 @@ function rollEnemy(
     state: 'idle',
     executingPlayerId: null,
     lastLogicAt: 0,
-    script,
+    behaviorId,
     memory: {},
     carriedGold,
   }

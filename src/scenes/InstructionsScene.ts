@@ -79,6 +79,7 @@ export class InstructionsScene extends Phaser.Scene {
                 <div class="key-row"><kbd>A</kbd></div>
                 <div class="key-row"><kbd>I</kbd></div>
                 <div class="key-row"><kbd>Q</kbd></div>
+                <div class="key-row"><kbd>T</kbd></div>
                 <div class="key-row"><kbd>Enter</kbd></div>
                 <div class="key-row"><kbd>Esc</kbd></div>
               </div>
@@ -87,11 +88,12 @@ export class InstructionsScene extends Phaser.Scene {
                 <div><strong>Action</strong> — attack · interact · open · gather · talk</div>
                 <div>Open inventory</div>
                 <div>Open quest log</div>
+                <div>Teleport home / return to saved location</div>
                 <div>Open / send chat</div>
                 <div>Close any overlay</div>
               </div>
             </div>
-            <div class="hs-note">On mobile: D-pad directions on the left, <strong>A</strong>/<strong>I</strong>/<strong>Q</strong> action buttons on the right. Zoom starts at 2× for easier play.</div>
+            <div class="hs-note">On mobile: D-pad directions on the left, <strong>A</strong>/<strong>I</strong>/<strong>Q</strong>/<strong>T</strong> action buttons on the right. Zoom starts at 2× for easier play.</div>
           </div>
 
           <!-- World -->
@@ -319,11 +321,10 @@ const HELP_CSS = `
   .hs-note { font-size: 10px; color: #666; font-style: italic; }
 
   /* Controls table */
-  .hs-row { display: flex; gap: 16px; }
-  .hs-key-col { display: flex; flex-direction: column; gap: 3px; flex-shrink: 0; }
-  .hs-desc-col { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #bbb; }
-  .hs-desc-col div { line-height: 1.6; }
-  .key-row { font-size: 11px; color: #bbb; display: flex; gap: 4px; align-items: center; line-height: 1.6; }
+  .hs-row { display: grid; grid-template-columns: max-content minmax(0, 1fr); grid-auto-flow: row dense; gap: 3px 16px; }
+  .hs-key-col, .hs-desc-col { display: contents; }
+  .hs-desc-col div { grid-column: 2; font-size: 11px; color: #bbb; line-height: 1.6; }
+  .key-row { grid-column: 1; font-size: 11px; color: #bbb; display: flex; gap: 4px; align-items: flex-start; line-height: 1.6; }
   kbd {
     background: #1a1a1a; border: 1px solid #444; border-radius: 3px;
     padding: 0 5px; font-family: monospace; font-size: 10px; color: #eee;

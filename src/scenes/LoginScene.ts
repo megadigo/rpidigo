@@ -16,6 +16,7 @@ const CHAMPION_FILE: Record<(typeof CHAMPIONS)[number], string> = {
 
 export class LoginScene extends Phaser.Scene {
   private overlay!: HTMLDivElement
+  private _busy = false
   private selectedChampion: (typeof CHAMPIONS)[number] = CHAMPIONS[0]
 
   constructor() {
@@ -40,6 +41,7 @@ export class LoginScene extends Phaser.Scene {
 
     this.overlay.innerHTML = `
       <div class="login-box">
+        <p id="login-wait" role="status" style="display:none;text-align:center;margin-bottom:1rem">Wait a moment...</p>
         <!-- LOGIN PANEL -->
         <div id="panel-login">
           <h2>Enter the World</h2>
@@ -104,6 +106,7 @@ export class LoginScene extends Phaser.Scene {
     // Champion selection
     this.overlay.querySelectorAll<HTMLButtonElement>('.champion-btn').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (this._busy) return
         this.selectedChampion = btn.dataset.id as (typeof CHAMPIONS)[number]
         this.overlay.querySelectorAll('.champion-btn').forEach(b => b.classList.remove('selected'))
         btn.classList.add('selected')
@@ -120,6 +123,7 @@ export class LoginScene extends Phaser.Scene {
   }
 
   private _showPanel(panel: 'login' | 'register'): void {
+    if (this._busy) return
     const loginPanel = document.getElementById('panel-login')!
     const regPanel   = document.getElementById('panel-register')!
     if (panel === 'register') {
@@ -135,22 +139,27 @@ export class LoginScene extends Phaser.Scene {
   }
 
   private async _submitLogin(): Promise<void> {
+    if (this._busy) return
     const name = (document.getElementById('login-name') as HTMLInputElement).value.trim()
     const pass = (document.getElementById('login-pass') as HTMLInputElement).value
     const errEl = document.getElementById('login-error')!
     errEl.style.display = 'none'
     if (!name || !pass) { errEl.textContent = 'Name and password are required.'; errEl.style.display = 'block'; return }
     try {
+      this._setBusy(true)
       await login(name, pass)
       this._cleanup()
       this.scene.start('LoadingScene')
     } catch (err: unknown) {
       errEl.textContent = err instanceof Error ? err.message : String(err)
       errEl.style.display = 'block'
+    } finally {
+      this._setBusy(false)
     }
   }
 
   private async _submitRegister(): Promise<void> {
+    if (this._busy) return
     const name  = (document.getElementById('reg-name') as HTMLInputElement).value.trim()
     const pass  = (document.getElementById('reg-pass') as HTMLInputElement).value
     const email = (document.getElementById('reg-email') as HTMLInputElement).value.trim()
@@ -158,13 +167,31 @@ export class LoginScene extends Phaser.Scene {
     errEl.style.display = 'none'
     if (!name || !pass) { errEl.textContent = 'Name and password are required.'; errEl.style.display = 'block'; return }
     try {
-      await register(name, email, pass, this.selectedChampion)
+      this._setBusy(true)
+      await register(name, email, pass, this.selectedChampion, message => {
+        const status = this.overlay.querySelector<HTMLElement>('#login-wait')
+        if (status) status.textContent = `Wait a moment... ${message}`
+      })
       this._cleanup()
       this.scene.start('LoadingScene')
     } catch (err: unknown) {
       errEl.textContent = err instanceof Error ? err.message : String(err)
       errEl.style.display = 'block'
+    } finally {
+      this._setBusy(false)
     }
+  }
+
+  private _setBusy(busy: boolean): void {
+    this._busy = busy
+    const status = this.overlay.querySelector<HTMLElement>('#login-wait')
+    if (status) {
+      status.textContent = 'Wait a moment...'
+      status.style.display = busy ? 'block' : 'none'
+    }
+    this.overlay.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button').forEach(control => {
+      control.disabled = busy
+    })
   }
 
   private _cleanup(): void {

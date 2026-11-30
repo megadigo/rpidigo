@@ -118,6 +118,16 @@ Full-screen how-to-play overlay. Lists all keyboard controls, explains zone type
 Two-panel card: **Login** (name + password) and **Register** (name + password + champion select). Renders 8 champion portrait tiles on a canvas element directly from the spritesheet (frame 0, scaled 2×). SHA-256 hashes the password client-side before any Firebase write.
 
 ### LoadingScene
+New personal house interiors vary by world seed and house location, preserving required furniture, table-and-chair placement, storage/vendor facilities and the entrance walkway. Previously saved interiors are unchanged.
+
+Registration locks name, email, password, character selection and navigation buttons while the request is running. If it fails, the form unlocks for corrections and retry.
+
+Safe-zone placement uses the map's padded coordinate keys; ordinary natural objects, including non-destructible small rocks/logs/stumps, can be cleared without being mistaken for protected structures.
+
+New registrations load one random chunk and create a 5×5 grass safe zone with the house two tiles north of the spawn. Natural obstacles are cleared when needed, rather than repeatedly searching for already-clear terrain. The wait message shows connecting, loading the area, creating the safe zone, preparing the house and saving the character. The zone and house are written together transactionally; protected buildings and stored loot are not overwritten. A fully protected chunk returns an error, not a search loop. There is no fixed `(500, 500)` fallback. Existing player records are unchanged. No Firebase map reset is needed for this fix.
+
+`Wait a moment...` appears immediately during startup, while signing in/registering, and throughout asset and world loading. The progress bar now appears before images/audio download, with asset percentages, so slow loading does not leave a blank black screen. Startup errors show a reload message.
+
 Runs on first entry only:
 1. Preloads all spritesheets and tile images via `this.load.*`
 2. Runs `WorldBootstrap` — generates `/config/seed`, `/config/pois` (100 villages + 100 dungeon entrances) if not already present
@@ -138,6 +148,8 @@ The main game loop. Key responsibilities:
 | Camera | Follows player (lerp=1), bounds to world, zoom via scroll wheel |
 
 ### HudScene
+The main gameplay screen shows **Online: X/Y** and **Revealed: 10.1%** at the bottom center, using the same text size and style as HP and Gold. X is online players and Y is all registered players. Online updates live; total players and revealed percentage refresh every 30 seconds. Revealed is generated tiles in the shared overworld divided by its 1,000,000 tiles, shown to one decimal place; interiors and out-of-bounds tiles are excluded. It is not personal exploration history. Deploy the `players/online` index with `firebase deploy --only database`; this display update needs no map reset.
+
 Always-on overlay scene that runs in parallel with GameScene:
 
 - HP / MP / Gold / Level bars updated via Firebase listener
@@ -177,6 +189,13 @@ Opened via merchant NPC dialogue. Two tabs:
 - **Buy** — zone-adjusted prices with ±15 % per-village seed jitter; limited daily stock tracked in Firebase per village
 - **Sell** — sell any inventory item for fallback price
 
+### VendorScene
+Face the vendor stall in a player's house and press **A**. Owners list items from their storage chest with a quantity and gold price per unit, remove listings to return unsold stock, and collect sale proceeds from the till. Visitors choose a quantity and buy; the owner can be offline. For example, selling 2 wood at 3 gold each gives the buyer 2 wood and adds 6 gold to the owner's till.
+
+Deploy database rules (`firebase deploy --only database`) before testing. Delete/reset the `map` data in Firebase Realtime Database, then load the game again to regenerate map content. Register a fresh test player after the reset to generate a personal house with a vendor stall. No migration/recovery script is needed.
+
+Purchases reserve stock transactionally, then settle payment/inventory in a separate write. After a network error, check balances and inventory before retrying.
+
 ### QuestScene
 Opened with **Q** or the **Q** toolbar button (HUD top-right). Two tabs:
 
@@ -187,6 +206,26 @@ Opened with **Q** or the **Q** toolbar button (HUD top-right). Two tabs:
 Opened with **S**. Shows primary stats (STR / DEX / INT / VIT), derived combat values (power, defense, crit chance), and allows spending banked stat points. Also includes a **Log Out** button.
 
 ### PauseScene
+When logged in as **megadigo**, open **Settings → Backoffice** to search player accounts and inspect portraits, inventory, equipment, all statistics and complete record details. Offline players can be edited, including safe position changes; online accounts are read-only to avoid client overwrite. Passwords cannot be changed in backoffice, and password hashes are not displayed. Inventory and progress counters use JSON editors.
+
+Game configuration shows editable tables for **Enemies**, **Weapons**, **Armors**, **Items**, **Recipes** and **NPCs**, plus **Enemy scripts** and **NPC scripts** tables. Each script occupies one row with its ID/name and a large always-visible Python text box. Use **Save all changes** at the bottom to save everything atomically. Edited Python is syntax-checked before saving; remote conflicts abort the whole save. Tables scroll on mobile and leaving unsaved edits requires confirmation.
+
+Template changes persist as registry overrides and apply after clients restart/new generation. Python source lives at `config/behaviors/enemies/{id}` and `config/behaviors/npcs/{id}`, each containing `{ name, source }`. Entities now reference `behaviorId`, not copied Python. Source edits apply live to existing references; local Python files seed missing defaults without replacing database edits. Player detail editing remains offline-only; passwords cannot be edited.
+
+To change enemy or NPC assignments, select a behavior ID in the template row. To change Python logic, edit the large text box beside its script ID, then save all changes. All 32 scripts document their purpose, injected globals, external memory keys and action callbacks. A is the current action key; E is legacy. Missing documentation is added to the displayed source without replacing custom code; save it to persist the headers in Firebase. This comment/editor update needs no additional map reset. Shared-source edits update live, while assignment changes require new spawns after restarting clients.
+
+NPC defaults now fit their roles: villagers socialize, gossipers share rumors, merchants stay at market, guards patrol, hunters make excursions, fishermen follow a fishing routine, healers tend their station, and dogs retain their existing following behavior. Ten new NPC choices include stationary, greeter, gossip, vendor, healer, guard route, hunter, fisherman, social wanderer and escort. Healing/shopping still use the existing interaction scenes.
+
+**Before testing this schema change:** delete/reset Firebase Realtime Database `map`, clear `entities` and `presence`, then reload the game to regenerate content. Clear or replace old enemy override `behaviorScript` values that contain Python with behavior IDs. Do not use migration/recovery scripts. Register a fresh test player after a map reset for the current personal-house layout.
+
+**Script security:** only save trusted code. Python syntax checking is not sandboxing; current public Firebase rules do not protect script edits, and malicious Python can access browser capabilities or freeze clients. Server-enforced admin roles and runtime isolation/limits are required for protected production use.
+
+Python editors use **CodeMirror** for syntax colors, line numbers, four-space indentation, bracket matching and undo/redo. Save all changes still validates Python with Pyodide and preserves Firebase conflict checks. CodeMirror is bundled by `npm run build`: upload the contents of `dist/`, including `assets/`, to your Amen.pt game folder. No Node.js, Python or CodeMirror server installation is needed on the host, and this editor update needs no Firebase reset.
+
+The fourteen new enemy choices include four patrol routes (sentry, perimeter, crossroads, roaming) and ten RPG behaviors (ambusher, guardian, berserker, coward, skirmisher, circler, stalker, charger, duelist, opportunist). They vary movement, targeting and attack timing within the existing adjacent-combat API, not spell effects or damage/speed boosts. Defaults match enemy roles: predators stalk/ambush, scouts patrol, guardians defend territory, captains duel, raiders charge or skirmish, and trolls/the Dragon Lord become berserkers. Thief fleeing, cellar-rat aggression and slow undead pursuit remain intact. Run `python scripts/test-enemy-behaviors.py` to verify both enemy and NPC rules. Follow the schema-reset instructions above when first adopting database-backed behavior IDs; subsequent script edits need no reset.
+
+**Security limitation:** the megadigo check controls the interface only. The current client-side authentication and publicly writable Firebase rules do not protect admin operations or password hashes. Firebase Authentication with server-enforced administrator roles is needed for a secure production backoffice.
+
 Opened with **Esc** or the **☰** HUD button. Resume, Settings (audio volume + key-binding reference), Log Out.
 
 ### LevelUpScene
@@ -780,6 +819,7 @@ sprites/
 | **I** | Open / close Inventory |
 | **S** | Open / close Character Stats |
 | **Q** | Open / close Quest Log |
+| **T** | Teleport to the front of your house / return to your saved location |
 | **C** / **Esc** | Close Crafting overlay |
 | **Esc** | Close any active overlay / pause menu |
 | **Enter** | Focus proximity chat input / send message |
@@ -788,9 +828,12 @@ sprites/
 | **Pinch** (touch) | Zoom camera in/out |
 | **Mobile D-pad** | Move + action button (auto-shown on screen < 640 px wide) |
 | **Q button** (HUD) | Open Quest Log |
+| **T button** (HUD toolbar and large right-side touch button, like Q) | Teleport home / return to saved location |
 | **☰ button** (HUD) | Open Pause menu |
 | **♪ button** (HUD) | Music settings panel |
 | **Fullscreen button** | Toggle fullscreen (HUD, top-right) |
+
+**Home travel (step 26):** Press **T** or click the HUD **T** button while exploring to save your room and position and travel home. A system chat message confirms your last position was saved and reminds you to press T to return there. The next **T** returns you to the same place, including dungeon floors, cellars, or house interiors; the saved point survives logout/login. Landings are checked for walkability, occupancy, and space to move, with a nearby fallback if blocked. Travel is unavailable while typing, dead, in an overlay, loading another trip, or locked in a boss room. Use your house storage or vendor stall (step 27), close the overlay, then press **T** to resume your trip.
 
 ---
 
@@ -814,6 +857,8 @@ sprites/
   equipment: { weapon, helmet, chestplate, leggings, boots, gloves }
   chest: { ... }
   house: { room, x, y }
+  homeTravelReturn: { room, x, y, returnX, returnY } (optional)
+  vendor: { listings: { listingId: { itemId, quantity, price } }, till }
   progressCounters:
     enemiesKilledTotal, killsByEnemyId/{baseType}
     goldCollectedTotal, collectedByItemId/{itemId}

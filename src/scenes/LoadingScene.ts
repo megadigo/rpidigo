@@ -45,6 +45,20 @@ export class LoadingScene extends Phaser.Scene {
   }
 
   preload(): void {
+    const { width, height } = this.scale
+    this.add.text(width / 2, height / 2 - 28, 'Wait a moment...', {
+      fontFamily: 'monospace', fontSize: '16px', color: '#ffffff',
+    }).setOrigin(0.5)
+    this.add.rectangle(width / 2, height / 2, width * 0.7, 6, 0x333333)
+    this.bar = this.add.rectangle(width / 2 - width * 0.35, height / 2, 0, 6, 0xffffff)
+      .setOrigin(0, 0.5)
+    this.label = this.add.text(width / 2, height / 2 + 14, 'Loading assets...', {
+      fontFamily: 'monospace', fontSize: '12px', color: '#888888',
+    }).setOrigin(0.5, 0)
+    this.load.on('progress', (progress: number) => {
+      this.bar.width = width * 0.7 * progress
+      this.label.setText(`Loading assets... ${Math.round(progress * 100)}%`)
+    })
     // Tile spritesheets — derived from TILE_DEFS in TilemapRenderer (frame 0 convention)
     for (const key of getTileSheets()) {
       this.load.spritesheet(key, `assets/sprites/${key}.png`, { frameWidth: 16, frameHeight: 16 })
@@ -114,16 +128,7 @@ export class LoadingScene extends Phaser.Scene {
   }
 
   create(): void {
-    const { width, height } = this.scale
-
-    this.add.rectangle(width / 2, height / 2, width * 0.7, 6, 0x333333)
-    this.bar = this.add.rectangle(width / 2 - (width * 0.7) / 2, height / 2, 0, 6, 0xffffff)
-    this.bar.setOrigin(0, 0.5)
-
-    this.label = this.add.text(width / 2, height / 2 + 14, 'Initialising world…', {
-      fontFamily: 'monospace', fontSize: '8px', color: '#888',
-    }).setOrigin(0.5, 0)
-
+    this.bar.width = 0
     void this._boot()
   }
 
@@ -171,8 +176,7 @@ export class LoadingScene extends Phaser.Scene {
       // Loads Pyodide WASM from CDN; continues silently if offline or blocked.
       await loadPyodideRuntime()
 
-      // Ensure spawn is on a passable tile (spawn search runs before chunks load,
-      // so the fallback pos (500,500) may land on a tree or other impassable tile).
+      // Saved positions may become blocked after world changes or regeneration.
       let { x: sx, y: sy } = player
       if (!isPassable(sx, sy)) {
         outer:

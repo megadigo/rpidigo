@@ -13,6 +13,7 @@ const KEY_BINDINGS: Array<[string, string]> = [
   ['I',              'Open inventory'],
   ['S',              'Open / close character stats'],
   ['Q',              'Open quest log'],
+  ['T',              'Teleport home / return to saved location'],
   ['Enter',          'Open / send chat'],
   ['Esc',            'Close overlay / pause menu'],
 ]
@@ -28,7 +29,7 @@ export class PauseScene extends Phaser.Scene {
 
   create(): void {
     if (this.input.keyboard) {
-      this.input.keyboard.once('keydown-ESC', () => this._resume())
+      this.input.keyboard.on('keydown-ESC', () => this._resume())
     }
     this._buildOverlay()
   }
@@ -57,6 +58,7 @@ export class PauseScene extends Phaser.Scene {
         </div>
 
         <div id="pause-settings" class="hidden">
+          ${getLocalPlayer().name === 'megadigo' ? '<button id="pause-backoffice">Backoffice</button>' : ''}
           <div class="ps-section">
             <div class="ps-title">Audio</div>
             <label class="ps-row">Music
@@ -82,6 +84,16 @@ export class PauseScene extends Phaser.Scene {
 
     this._overlay.querySelector('#pause-resume')!.addEventListener('click', () => this._resume())
     this._overlay.querySelector('#pause-logout')!.addEventListener('click', () => void this._logout())
+    this._overlay.querySelector('#pause-backoffice')?.addEventListener('click', () => {
+      if (getLocalPlayer().name !== 'megadigo') return
+      this.scene.setVisible(false)
+      this._overlay!.style.display = 'none'
+      this.scene.launch('BackofficeScene')
+      this.scene.get('BackofficeScene').events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        this.scene.setVisible(true)
+        if (this._overlay) this._overlay.style.display = ''
+      })
+    })
 
     const settingsBtn   = this._overlay.querySelector<HTMLButtonElement>('#pause-settings-btn')!
     const settingsPanel = this._overlay.querySelector<HTMLDivElement>('#pause-settings')!
@@ -106,6 +118,7 @@ export class PauseScene extends Phaser.Scene {
   // ── Actions ───────────────────────────────────────────────────────────────────
 
   private _resume(): void {
+    if (this.scene.isActive('BackofficeScene')) return
     this._teardown()
     this.scene.stop()
   }

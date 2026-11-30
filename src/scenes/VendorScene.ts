@@ -11,7 +11,7 @@
  *   quantity is decremented atomically via runTransaction to prevent oversell.
  */
 import Phaser from 'phaser'
-import { ref, get, update, runTransaction, remove, increment } from 'firebase/database'
+import { ref, get, update, runTransaction, increment } from 'firebase/database'
 import { db } from '../firebase.ts'
 import { getLocalPlayer, setLocalPlayer } from '../player/Auth.ts'
 import { getTile, setTile } from '../world/ChunkManager.ts'
@@ -40,6 +40,7 @@ export class VendorScene extends Phaser.Scene {
   private _chest:          ChestSlot[] = []
   private _till:           number = 0
   private _selectedChest:  number = -1   // index into _chest for listing form
+  private _busy = false
   private _overlay:        HTMLDivElement   | null = null
   private _style:          HTMLStyleElement | null = null
 
@@ -54,6 +55,7 @@ export class VendorScene extends Phaser.Scene {
     this._chest         = []
     this._till          = 0
     this._selectedChest = -1
+    this._busy          = false
     if (data.isOwner) this._ownerId = getLocalPlayer().id
   }
 
@@ -81,7 +83,9 @@ export class VendorScene extends Phaser.Scene {
     )
 
     if (this._data.isOwner && this._data.chestTileX !== undefined) {
-      const tile  = getTile(this._data.chestTileX, this._data.chestTileY!)
+      const chestKey = tileKey(this._data.chestTileX, this._data.chestTileY!)
+      const tile = (await get(ref(db, `map/${this._data.roomId}/${chestKey}`))).val()
+      if (tile) setTile(this._data.chestTileX, this._data.chestTileY!, tile)
       this._chest = (tile?.metadata?.items ?? []).map((i: ChestSlot) => ({ ...i }))
     }
 
@@ -125,6 +129,7 @@ export class VendorScene extends Phaser.Scene {
             <div id="vd-form"></div>
           </div>
         </div>
+        <div id="vd-toast"></div>
       </div>`
   }
 
@@ -194,7 +199,7 @@ export class VendorScene extends Phaser.Scene {
       if (c) this._drawIcon(c, l.itemId)
     })
     el.querySelectorAll<HTMLElement>('.vd-remove').forEach(btn =>
-      btn.addEventListener('click', () => this._removeListing(btn.dataset.id!)))
+      btn.addEventListener('click', () => void this._removeListing(btn.dataset.id!)))
   }
 
   private _renderChest(): void {
@@ -243,7 +248,7 @@ export class VendorScene extends Phaser.Scene {
     el.querySelector('#vd-list-btn')?.addEventListener('click', () => {
       const price = parseInt((el.querySelector('#vd-price-input') as HTMLInputElement)?.value ?? '1', 10)
       const qty   = parseInt((el.querySelector('#vd-qty-input')   as HTMLInputElement)?.value ?? '1', 10)
-      this._list(this._selectedChest, price, qty)
+      void this._list(this._selectedChest, price, qty)
     })
   }
 
@@ -294,7 +299,8 @@ export class VendorScene extends Phaser.Scene {
 
   // ── Owner actions ─────────────────────────────────────────────────────────────
 
-  private _list(chestIdx: number, price: number, qty: number): void {
+  private async _list(chestIdx: number, price: number, qty: number): Promise<void> {
+    if (this._busy || !Number.isFinite(price) || !Number.isFinite(qty)) return
     const slot = this._chest[chestIdx]
     if (!slot) return
     price = Math.max(1, Math.floor(price))
@@ -308,93 +314,134 @@ export class VendorScene extends Phaser.Scene {
     if (slot.quantity <= 0) this._chest.splice(chestIdx, 1)
     this._selectedChest = -1
 
-    this._persistChest()
-    void update(ref(db), {
-      [`players/${this._ownerId}/vendor/listings/${id}`]: {
-        itemId: slot.itemId, quantity: qty, price,
-      },
-    })
-    this._render()
+    this._busy = true
+    try {
+      await this._persistChest({
+        [`players/${this._ownerId}/vendor/listings/${id}`]: {
+          itemId: slot.itemId, quantity: qty, price,
+        },
+      })
+      this._render()
+    } catch {
+      await this._loadThenRender()
+      this._toast('Listing could not be saved.')
+    } finally {
+      this._busy = false
+    }
   }
 
-  private _removeListing(listingId: string): void {
-    const idx     = this._listings.findIndex(l => l.id === listingId)
-    if (idx === -1) return
-    const listing = this._listings.splice(idx, 1)[0]
-
-    // Return stock to chest
-    const existing = this._chest.find(s => s.itemId === listing.itemId)
-    if (existing) existing.quantity += listing.quantity
-    else this._chest.push({ itemId: listing.itemId, quantity: listing.quantity })
-
-    this._persistChest()
-    void remove(ref(db, `players/${this._ownerId}/vendor/listings/${listingId}`))
-    this._render()
+  private async _removeListing(listingId: string): Promise<void> {
+    if (this._busy || !this._data.isOwner) return
+    this._busy = true
+    try {
+      let remaining: ChestSlot | null = null
+      const result = await runTransaction(ref(db, `players/${this._ownerId}/vendor/listings/${listingId}`), current => {
+        if (!current) return undefined
+        remaining = { itemId: current.itemId, quantity: current.quantity }
+        return null
+      }, { applyLocally: false })
+      const stock = remaining as ChestSlot | null
+      if (result.committed && stock) {
+        const existing = this._chest.find(slot => slot.itemId === stock.itemId)
+        if (existing) existing.quantity += stock.quantity
+        else this._chest.push(stock)
+        await this._persistChest()
+      }
+      await this._loadThenRender()
+    } catch {
+      this._toast('Removal could not finish. Check storage before retrying.')
+    } finally {
+      this._busy = false
+    }
   }
 
   private async _collect(): Promise<void> {
-    if (this._till <= 0) return
-    const player = getLocalPlayer()
-    player.gold  = (player.gold ?? 0) + this._till
-    setLocalPlayer(player)
-    void update(ref(db), {
-      [`players/${player.id}/gold`]:        player.gold,
-      [`players/${player.id}/vendor/till`]: 0,
-    })
-    this._till = 0
-    this._render()
+    if (this._busy || this._till <= 0 || !this._data.isOwner) return
+    this._busy = true
+    try {
+      const player = getLocalPlayer()
+      const result = await runTransaction(ref(db, `players/${player.id}`), current => {
+        if (!current || !(current.vendor?.till > 0)) return undefined
+        return {
+          ...current,
+          gold: (current.gold ?? 0) + current.vendor.till,
+          vendor: { ...current.vendor, till: 0 },
+        }
+      }, { applyLocally: false })
+      if (result.committed) {
+        const current = getLocalPlayer()
+        current.gold = result.snapshot.val().gold
+        setLocalPlayer(current)
+      }
+      await this._loadThenRender()
+    } catch {
+      this._toast('Collection failed. Try again.')
+    } finally {
+      this._busy = false
+    }
   }
 
   // ── Buyer actions ─────────────────────────────────────────────────────────────
 
   private async _buy(listing: Listing, qty: number): Promise<void> {
-    const player    = getLocalPlayer()
-    const totalCost = listing.price * qty
-    if ((player.gold ?? 0) < totalCost) {
-      this._toast('Not enough gold.')
-      return
+    if (this._busy || this._ownerId === getLocalPlayer().id
+        || !Number.isSafeInteger(qty) || qty < 1) return
+    this._busy = true
+    try {
+      const player    = getLocalPlayer()
+      const totalCost = listing.price * qty
+      if ((player.gold ?? 0) < totalCost) {
+        this._toast('Not enough gold.')
+        return
+      }
+
+      const listingRef = ref(db, `players/${this._ownerId}/vendor/listings/${listing.id}`)
+      const txResult   = await runTransaction(listingRef, (current: { itemId: string; quantity: number; price: number } | null) => {
+        if (!current) return undefined
+        if (current.quantity < qty || current.price !== listing.price
+            || current.itemId !== listing.itemId) return undefined
+        const newQty = current.quantity - qty
+        return newQty === 0 ? null : { ...current, quantity: newQty }
+      })
+
+      if (!txResult.committed) {
+        await this._loadThenRender()
+        this._toast('Purchase failed — stock may have changed.')
+        return
+      }
+
+      const gold = (player.gold ?? 0) - totalCost
+      const inventory = (player.inventory ?? []).map(slot => ({ ...slot }))
+      const slot = inventory.find(slot => slot.itemId === listing.itemId)
+      if (slot) slot.quantity += qty
+      else inventory.push({ itemId: listing.itemId, quantity: qty, metadata: {} })
+
+      await update(ref(db), {
+        [`players/${player.id}/gold`]:             gold,
+        [`players/${player.id}/inventory`]:        inventory,
+        [`players/${this._ownerId}/vendor/till`]:  increment(totalCost),
+      })
+      const current = getLocalPlayer()
+      current.gold = gold
+      current.inventory = inventory
+      setLocalPlayer(current)
+
+      listing.quantity -= qty
+      if (listing.quantity <= 0)
+        this._listings = this._listings.filter(listingEntry => listingEntry.id !== listing.id)
+
+      this._toast(`Bought ${qty}× ${this._name(listing.itemId)} for ${totalCost}g.`)
+      this._render()
+    } catch {
+      this._toast('Purchase could not finish. Check your inventory before retrying.')
+    } finally {
+      this._busy = false
     }
-
-    const listingRef = ref(db, `players/${this._ownerId}/vendor/listings/${listing.id}`)
-    const txResult   = await runTransaction(listingRef, (current: { itemId: string; quantity: number; price: number } | null) => {
-      if (!current) return undefined
-      if (current.quantity < qty) return undefined
-      const newQty = current.quantity - qty
-      return newQty === 0 ? null : { ...current, quantity: newQty }
-    })
-
-    if (!txResult.committed) {
-      this._toast('Purchase failed — stock may have changed.')
-      return
-    }
-
-    // Update buyer locally
-    player.gold = (player.gold ?? 0) - totalCost
-    const inv   = player.inventory ?? []
-    const slot  = inv.find(s => s.itemId === listing.itemId)
-    if (slot) slot.quantity += qty
-    else inv.push({ itemId: listing.itemId, quantity: qty, metadata: {} })
-    player.inventory = inv
-    setLocalPlayer(player)
-
-    void update(ref(db), {
-      [`players/${player.id}/gold`]:             player.gold,
-      [`players/${player.id}/inventory`]:        player.inventory,
-      [`players/${this._ownerId}/vendor/till`]:  increment(totalCost),
-    })
-
-    // Update local listing state
-    listing.quantity -= qty
-    if (listing.quantity <= 0)
-      this._listings = this._listings.filter(l => l.id !== listing.id)
-
-    this._toast(`Bought ${qty}× ${this._name(listing.itemId)} for ${totalCost}g.`)
-    this._render()
   }
 
   // ── Chest persistence ─────────────────────────────────────────────────────────
 
-  private _persistChest(): void {
+  private async _persistChest(extraUpdates: Record<string, unknown> = {}): Promise<void> {
     const { chestTileX: cx, chestTileY: cy, roomId } = this._data
     if (cx === undefined || cy === undefined) return
     const tile = getTile(cx, cy)
@@ -404,7 +451,8 @@ export class VendorScene extends Phaser.Scene {
       metadata: { ...(tile.metadata ?? {}), items: this._chest.filter(s => s.quantity > 0) },
     }
     setTile(cx, cy, newTile)
-    void update(ref(db), {
+    await update(ref(db), {
+      ...extraUpdates,
       [`map/${roomId}/${tileKey(cx, cy)}`]: newTile,
     })
   }
