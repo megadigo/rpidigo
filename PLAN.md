@@ -497,7 +497,7 @@ No Firebase schema change or map reset is needed.
 ## Step 40 - Walkable Chairs
 *Goal: allow normal-speed movement through all chair orientations.*
 
-1. Make left, right, up and down chairs passable in both tile registries, without changing their sprites, crafting or decoration placement.
-2. Verify movement through persisted chair tiles, normal movement speed and unchanged blocking by other furniture or occupants; run the production build.
+1. ✅ Make left, right, up and down chairs passable in both tile registries, without changing their sprites, crafting or decoration placement.
+2. ✅ Verify movement through persisted chair tiles, normal movement speed and unchanged blocking by other furniture or occupants; run the production build.
 
 No schema change or Firebase map reset is needed; existing chairs use the same tile IDs.
