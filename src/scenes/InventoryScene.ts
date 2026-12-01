@@ -384,7 +384,7 @@ export class InventoryScene extends Phaser.Scene {
         texKey = `Armors/${ArmorRegistry.get(itemId).spriteFrame.replace('.png', '')}`
       } else if (ItemRegistry.has(itemId)) {
         const item = ItemRegistry.get(itemId)
-        const dir  = item.category === 'tool' ? 'Tools' : 'Items'
+        const dir  = item.category === 'furniture' ? 'House' : item.category === 'tool' ? 'Tools' : 'Items'
         texKey = `${dir}/${item.spriteFrame.replace('.png', '')}`
       }
     } catch { /* ignore */ }
@@ -400,7 +400,7 @@ export class InventoryScene extends Phaser.Scene {
     // ── Coloured placeholder with first letter ────────────────────────────
     const CATEGORY_COLOR: Record<string, string> = {
       material: '#8b6914', consumable: '#c0392b', weapon: '#e67e22',
-      tool: '#7f8c8d', key: '#f1c40f', armor: '#2980b9',
+      tool: '#7f8c8d',       key: '#f1c40f', armor: '#2980b9', furniture: '#8e6e53',
     }
     let category = 'material'
     try {

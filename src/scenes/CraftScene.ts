@@ -38,6 +38,14 @@ const STATION_LABEL: Record<string, string> = {
   dungeon_altar: 'Dungeon Altar',
 }
 
+const CRAFT_CATEGORY_ORDER = ['Weapons', 'Armor', 'Tools', 'Consumables', 'Materials', 'Keys', 'Other', 'Furniture']
+const CHAIR_DIRECTION_ORDER = [
+  'Wooden Chair (Left)',
+  'Wooden Chair (Right)',
+  'Wooden Chair (Up)',
+  'Wooden Chair (Down)',
+]
+
 // ─── Scene ────────────────────────────────────────────────────────────────────
 
 export class CraftScene extends Phaser.Scene {
@@ -104,27 +112,49 @@ export class CraftScene extends Phaser.Scene {
   // ── Recipe list ───────────────────────────────────────────────────────────
 
   private _renderList(): void {
-    const player  = getLocalPlayer()
     const listEl  = this._overlay?.querySelector('#craft-list')
     if (!listEl) return
 
-    const recipes = RecipeRegistry.getAll().filter(r => r.station === this._data.station)
+    const recipes = RecipeRegistry.getAll()
+      .filter(r => r.station === this._data.station)
+      .sort((a, b) => this._compareRecipes(a, b))
     if (!recipes.length) {
       listEl.innerHTML = '<div class="craft-empty">No recipes available.</div>'
       return
     }
 
-    listEl.innerHTML = recipes.map(r => {
-      const locked    = player.level < r.levelRequired
-      const craftable = !locked && this._canCraft(r)
-      const cls       = locked ? 'craft-row locked' : craftable ? 'craft-row craftable' : 'craft-row'
-      const sprite    = this._spriteUrl(r.produces)
-      return `<div class="${cls}" data-id="${r.id}">
-        ${sprite ? `<img class="craft-sprite" src="${sprite}" alt="">` : ''}
-        <span class="craft-row-name">${_esc(this._outputName(r))}</span>
-        ${locked ? `<span class="craft-row-lvl">Lv.${r.levelRequired}</span>` : ''}
-      </div>`
+    const openDirectories = new Set(
+      Array.from(listEl.querySelectorAll<HTMLDetailsElement>('.craft-directory[open]'))
+        .map(directory => directory.dataset.category ?? ''),
+    )
+    const groups = new Map<string, RecipeDefinition[]>()
+    for (const recipe of recipes) {
+      const category = this._recipeCategory(recipe.produces)
+      const group = groups.get(category) ?? []
+      group.push(recipe)
+      groups.set(category, group)
+    }
+
+    const selectedCategory = this._selected ? this._recipeCategory(this._selected.produces) : null
+    const activeCategory = openDirectories.values().next().value ?? selectedCategory
+    listEl.innerHTML = [...groups.entries()].map(([category, group]) => {
+      const shouldOpen = activeCategory === category
+      return `<details class="craft-directory" data-category="${category}" ${shouldOpen ? 'open' : ''}>
+        <summary>
+          <span class="craft-directory-name">${_esc(category)}</span>
+          <span class="craft-directory-count">${group.length}</span>
+        </summary>
+        <div class="craft-directory-recipes">${group.map(recipe => this._renderRecipeRow(recipe)).join('')}</div>
+      </details>`
     }).join('')
+
+    listEl.querySelectorAll<HTMLDetailsElement>('.craft-directory').forEach(directory => {
+      directory.querySelector('summary')?.addEventListener('click', () => {
+        listEl.querySelectorAll<HTMLDetailsElement>('.craft-directory[open]').forEach(openDirectory => {
+          if (openDirectory !== directory) openDirectory.open = false
+        })
+      })
+    })
 
     listEl.querySelectorAll<HTMLElement>('.craft-row:not(.locked)').forEach(el => {
       el.addEventListener('click', () => {
@@ -135,6 +165,54 @@ export class CraftScene extends Phaser.Scene {
         this._renderDetail()
       })
     })
+  }
+
+  private _renderRecipeRow(recipe: RecipeDefinition): string {
+    const locked = getLocalPlayer().level < recipe.levelRequired
+    const craftable = !locked && this._canCraft(recipe)
+    const selected = this._selected?.id === recipe.id
+    const cls = `craft-row${locked ? ' locked' : craftable ? ' craftable' : ''}${selected ? ' selected' : ''}`
+    const sprite = this._spriteUrl(recipe.produces)
+    return `<div class="${cls}" data-id="${recipe.id}">
+      ${sprite ? `<img class="craft-sprite" src="${sprite}" alt="">` : ''}
+      <span class="craft-row-name">${_esc(this._outputName(recipe))}</span>
+      ${locked ? `<span class="craft-row-lvl">Lv.${recipe.levelRequired}</span>` : ''}
+    </div>`
+  }
+
+  private _recipeCategory(id: string): string {
+    if (WeaponRegistry.has(id)) return 'Weapons'
+    if (ArmorRegistry.has(id)) return 'Armor'
+    if (!ItemRegistry.has(id)) return 'Other'
+    switch (ItemRegistry.get(id).category) {
+      case 'furniture': return 'Furniture'
+      case 'tool': return 'Tools'
+      case 'consumable': return 'Consumables'
+      case 'material': return 'Materials'
+      case 'key': return 'Keys'
+      case 'weapon': return 'Weapons'
+      case 'armor': return 'Armor'
+    }
+  }
+
+  private _compareRecipes(a: RecipeDefinition, b: RecipeDefinition): number {
+    const categoryA = this._recipeCategory(a.produces)
+    const categoryB = this._recipeCategory(b.produces)
+    const categoryDifference = CRAFT_CATEGORY_ORDER.indexOf(categoryA) - CRAFT_CATEGORY_ORDER.indexOf(categoryB)
+    if (categoryDifference !== 0) return categoryDifference
+
+    const nameA = this._outputName(a)
+    const nameB = this._outputName(b)
+    if (categoryA === 'Furniture') {
+      const directionA = CHAIR_DIRECTION_ORDER.indexOf(nameA)
+      const directionB = CHAIR_DIRECTION_ORDER.indexOf(nameB)
+      if (directionA !== -1 || directionB !== -1) {
+        if (directionA === -1) return 1
+        if (directionB === -1) return -1
+        if (directionA !== directionB) return directionA - directionB
+      }
+    }
+    return nameA.localeCompare(nameB)
   }
 
   // ── Detail panel ──────────────────────────────────────────────────────────
@@ -283,6 +361,7 @@ export class CraftScene extends Phaser.Scene {
       const dir = def.category === 'weapon' ? 'Weapons'
                 : def.category === 'armor'  ? 'Armors'
                 : def.category === 'tool'   ? 'Tools'
+                : def.category === 'furniture' ? 'House'
                 : 'Items'
       return `assets/sprites/${dir}/${def.spriteFrame}`
     } catch { return '' }
@@ -340,9 +419,12 @@ const CRAFT_CSS = `
     border-radius: 3px;
     width: 480px;
     max-width: 96vw;
+    max-height: 92vh;
     padding: 14px 16px;
     color: #eee;
     box-shadow: 0 4px 24px rgba(0,0,0,0.8);
+    display: flex;
+    flex-direction: column;
   }
   #craft-header {
     display: flex;
@@ -365,16 +447,25 @@ const CRAFT_CSS = `
     line-height: 1.4;
   }
   #craft-close:hover { border-color: #aaa; color: #fff; }
-  #craft-content { display: flex; gap: 14px; min-height: 240px; }
+  #craft-content { display: flex; flex: 1; gap: 14px; min-height: 240px; overflow: hidden; }
 
   /* ── Recipe list ── */
-  #craft-list-wrap { width: 200px; flex-shrink: 0; display: flex; flex-direction: column; }
+  #craft-list-wrap { width: 200px; min-height: 0; flex-shrink: 0; display: flex; flex-direction: column; }
   .craft-section-title {
     font-size: 9px; color: #666;
     letter-spacing: 0.12em; text-transform: uppercase;
     margin-bottom: 6px;
   }
-  #craft-list { flex: 1; overflow-y: auto; }
+  #craft-list { flex: 1; min-height: 0; overflow-y: auto; }
+  .craft-directory { margin-bottom: 4px; border: 1px solid #292929; border-radius: 2px; }
+  .craft-directory > summary {
+    display: flex; align-items: center; gap: 6px; padding: 5px 6px;
+    color: #ffdd88; background: #171717; cursor: pointer; font-size: 10px;
+    list-style-position: inside; user-select: none;
+  }
+  .craft-directory > summary:hover { background: #202020; }
+  .craft-directory-count { margin-left: auto; color: #777; font-size: 9px; }
+  .craft-directory-recipes { padding: 3px 4px 2px 9px; border-left: 1px solid #444; margin-left: 9px; }
   .craft-row {
     display: flex;
     align-items: center;

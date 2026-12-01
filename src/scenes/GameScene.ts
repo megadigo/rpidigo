@@ -48,7 +48,7 @@ const ENTITY_MOVE_DURATION_MS = 180
 const ATTACK_ANIM_MS = 500
 
 /** DOM-overlay scenes that own input (and Esc) while active — block taps and the pause menu. */
-const PAUSE_BLOCKING_SCENES = ['DialogScene', 'InventoryScene', 'CraftScene',
+const PAUSE_BLOCKING_SCENES = ['DialogScene', 'InventoryScene', 'CraftScene', 'DecorScene',
   'ShopScene', 'StorageScene', 'VendorScene', 'DeathScene', 'PauseScene', 'LevelUpScene', 'StatsScene', 'QuestScene', 'BackofficeScene']
 
 /** Shape of each entry under /presence/{room}/players/{id}. */
@@ -124,6 +124,9 @@ export class GameScene extends Phaser.Scene {
 
   /** Entity AI runner (Step 9). */
   private readonly _scriptExecutor = new ScriptExecutor()
+  private readonly _onDecorationTileChanged = (x: number, y: number): void => {
+    this.tilemapRenderer.invalidateTile(x, y)
+  }
 
   /** True while a dungeon boss is aggroed — blocks exits from the room. */
   private _roomLocked = false
@@ -243,6 +246,16 @@ export class GameScene extends Phaser.Scene {
       if (this._isDead) return
       if (this.scene.isActive('DialogScene') || this.scene.isActive('InventoryScene')) return
       this._openInventory()
+    })
+    this.game.events.on('openDecoration', this._openDecoration, this)
+    this.game.events.on('decorationTileChanged', this._onDecorationTileChanged, this)
+
+    this.input.keyboard?.addKey(Phaser.Input.Keyboard.KeyCodes.D).on('down', () => {
+      if (document.activeElement instanceof HTMLInputElement
+          || document.activeElement instanceof HTMLTextAreaElement
+          || this._isDead
+          || PAUSE_BLOCKING_SCENES.some(scene => this.scene.isActive(scene))) return
+      this._openDecoration()
     })
 
     // Esc key — open the pause menu (Step 24); other overlays own Esc while active
@@ -405,7 +418,10 @@ export class GameScene extends Phaser.Scene {
       this._musicDirector = null
       this._projectileSystem.destroyAll()
       if (this.scene.isActive('DeathScene')) this.scene.stop('DeathScene')
+      if (this.scene.isActive('DecorScene')) this.scene.stop('DecorScene')
       this.game.events.off('openInventory')
+      this.game.events.off('openDecoration', this._openDecoration, this)
+      this.game.events.off('decorationTileChanged', this._onDecorationTileChanged, this)
       this.game.events.off('openPause')
       this.game.events.off('openQuests')
       this.game.events.off('travelHome')
@@ -1807,6 +1823,22 @@ export class GameScene extends Phaser.Scene {
     )
   }
 
+  private _openDecoration(): void {
+    const player = getLocalPlayer()
+    if (this._isDead || this._travelBusy || !player.house || this.scene.isActive('DecorScene')
+        || player.room !== houseRoomId(player.house.x, player.house.y)
+        || ['DialogScene', 'InventoryScene', 'CraftScene', 'BackofficeScene', 'DeathScene',
+          'LevelUpScene', 'StatsScene', 'QuestScene', 'VendorScene', 'StorageScene', 'ShopScene']
+          .some(scene => this.scene.isActive(scene))) return
+
+    const paused = this.scene.isActive('PauseScene')
+    if (!paused) this.playerController.freeze()
+    this.scene.launch('DecorScene')
+    this.scene.get('DecorScene').events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      if (!this.scene.isActive('PauseScene')) this.playerController.unfreeze()
+    })
+  }
+
   /**
    * Freeze the player and open the pause menu overlay (Step 24).
    * Resume unfreezes normally; Log Out stops GameScene/HudScene itself, in
@@ -2826,4 +2858,3 @@ export class GameScene extends Phaser.Scene {
     )
   }
 }
-

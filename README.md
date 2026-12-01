@@ -80,10 +80,10 @@ npm run build
 
 ```
 index.html
-  └─ main.ts          ← Phaser bootstrap, 640×360, all 16 scenes registered
+  └─ main.ts          ← Phaser bootstrap, 640×360, all 19 scenes registered
        ├─ firebase.ts  ← Firebase Realtime Database init
        ├─ Auth.ts      ← SHA-256 login/register, spawn generation, house creation
-       └─ Scenes (16)
+       └─ Scenes (19)
             ├─ IntroScene
             ├─ InstructionsScene
             ├─ LoginScene
@@ -93,13 +93,16 @@ index.html
             ├─ DialogScene
             ├─ InventoryScene
             ├─ CraftScene
+            ├─ DecorScene      ← Owner-only personal-house furniture placement
             ├─ ShopScene
             ├─ StorageScene
+            ├─ VendorScene
             ├─ DeathScene
             ├─ PauseScene
             ├─ LevelUpScene
             ├─ StatsScene
-            └─ QuestScene
+            ├─ QuestScene
+            └─ BackofficeScene
 ```
 
 Game-loop entities live in `GameScene` and are driven by `PlayerController`, `TilemapRenderer`, `SpriteAnim`, and `ScriptExecutor`. Firebase listeners keep remote players, enemies, and NPCs in sync at ≤100 ms latency.
@@ -199,7 +202,7 @@ Purchases reserve stock transactionally, then settle payment/inventory in a sepa
 ### QuestScene
 Opened with **Q** or the **Q** toolbar button (HUD top-right). Two tabs:
 
-- **Quests** — six category cards (Combat, Exploration, Gathering, Crafting, Social, Economy). Each card shows the current active quest, per-objective progress bars, and `X / N quests completed` for that category. Completing a quest automatically unlocks the next one in the chain; rewards (XP + optional gold) are applied immediately.
+- **Quests** — three category cards (Combat, Gathering & Crafting, Exploration). Each card shows the current active quest, per-objective progress bars, and `X / N quests completed` for that category. Completing a quest automatically unlocks the next one in the chain; rewards (XP + optional gold) are applied immediately.
 - **Counters** — all lifetime progress counters from `players/{id}/progressCounters`, with human-readable labels. Map counters (kills-by-enemy, crafted-by-item, collected-by-item) expand as sorted sub-lists.
 
 ### StatsScene
@@ -578,7 +581,9 @@ Equipment slots (7)          Backpack grid (N×M)
 
 ### Crafting
 
-**23 recipes** across 3 stations:
+**51 recipes** across 3 stations:
+
+The crafting list uses exclusive expandable category folders, all closed initially. Furniture is the last folder; its chair recipes are ordered left, right, up, then down.
 
 #### Workbench (inside every house)
 ![WorkBench](public/assets/sprites/House/WorkBench.png)
@@ -598,6 +603,22 @@ Equipment slots (7)          Backpack grid (N×M)
 | Leather Gloves | leather_gloves | 1 | 2 leather |
 | Health Potion | health_potion | 1 | 2 mushroom |
 | Cooked Mushroom | cooked_mushroom | 1 | 1 mushroom |
+| Dining Table | furniture_table | 1 | 5 wood + 2 stone |
+| Wooden Chair (Left) | furniture_chair | 1 | 2 wood + 1 leather |
+| Sofa | furniture_sofa | 1 | 4 wood + 2 leather |
+| Bed | furniture_bed | 1 | 4 wood + 2 leather |
+| Closed Book | furniture_book_closed | 1 | 1 wood + 1 leather |
+| Open Book | furniture_book_open | 1 | 1 wood + 1 leather |
+| Cauldron | furniture_cauldron | 1 | 2 iron_ore + 3 stone |
+| Wooden Chair (Down) | furniture_chair_down | 1 | 2 wood + 1 leather |
+| Wooden Chair (Right) | furniture_chair_right | 1 | 2 wood + 1 leather |
+| Wooden Chair (Up) | furniture_chair_up | 1 | 2 wood + 1 leather |
+| Flower | furniture_flower | 1 | 1 mushroom + 1 wood |
+| Kitchen Counter | furniture_kitchen_counter | 1 | 4 wood + 2 stone |
+| Kitchen Sink | furniture_kitchen_sink | 1 | 3 wood + 3 stone |
+| Pen | furniture_pen | 1 | 1 wood + 1 leather |
+| Shelf | furniture_shelf | 1 | 3 wood |
+| Bookshelf | furniture_shelf_books | 1 | 4 wood + 2 leather |
 
 #### Workshop (in village)
 ![Workshops](public/assets/sprites/World/Buildings/Workshops.png)
@@ -676,16 +697,17 @@ House Interior (8×8 tiles)
 
 ### Quests
 
-**33 quests** across **6 categories**. One quest per category is active at a time; completing it automatically activates the next (harder) quest in the same chain.
+**76 quests** across **3 categories**. One quest per category is active at a time; completing it automatically activates the next quest in the same chain. Each of the original 38 quests has a harder Stage II follow-up, appended after its category's original stages.
 
 | Category | Chain length | What it tracks |
 |---|---|---|
-| ⚔ Combat | 7 quests | Total kills, kills by enemy type |
-| 🧭 Exploration | 8 quests | Distance walked, dungeons entered, house entered |
-| 🪵 Gathering | 7 quests | Items collected from enemy drops (leather, wood, stone, iron ore) |
-| 🔨 Crafting | 5 quests | Total crafts completed |
-| 💬 Social | 3 quests | Proximity chat messages sent |
-| 💰 Economy | 4 quests | Total gold collected from enemies |
+| ⚔ Combat | 26 quests | Total kills, kills by enemy type; up to 1600 total kills |
+| 🧭 Exploration | 20 quests | Distance walked and location visits; up to 12000 tiles and 60 dungeon entries |
+| 🪵 Gathering & Crafting | 30 quests | Materials collected and items crafted; up to 400 crafts and 3 shadow blades |
+
+Stage II uses the same lifetime counters, with higher goals and increasing rewards. Existing quest IDs, active quests and completion history remain valid. Previously finished categories resume at their first unfinished stage on the next quest-progress check. No Firebase map or player-data reset is needed.
+
+Quest regression checks: `node --experimental-test-module-mocks --test scripts/test-quests.mjs`.
 
 Quest state is stored in Firebase at `players/{id}/quests/active` (keyed by category) and `players/{id}/quests/completed`. All progress counters live at `players/{id}/progressCounters` and are checked locally after every event — no extra round-trip needed. Completing a quest shows a float-text notification in the game world and applies the XP (and optional gold) reward immediately.
 
@@ -748,7 +770,7 @@ set_memory(key, value)    # persist value to Firebase
 ![HouseFloor](public/assets/sprites/House/HouseFloor.png) ![Bed](public/assets/sprites/House/Bed.png) ![Sofa](public/assets/sprites/House/Sofa.png) ![Table](public/assets/sprites/House/Table.png) ![ChairLeft](public/assets/sprites/House/ChairLeft.png) ![ChairRight](public/assets/sprites/House/ChairRight.png) ![Forge](public/assets/sprites/House/Forge.png) ![Door](public/assets/sprites/House/Door.png)
 
 Room ID: `house_{tx}_{ty}` (derived from building tile position — fully deterministic).  
-Size: **8 × 8 tiles**. Contains border walls, house floor, seeded-random furniture, workbench, storage chest, and exit door. Furniture is placed as logical units — a dining table is always flanked by `ChairLeft`/`ChairRight`, one per residential house; workshops may also get a `Forge`. Some houses have a **cellar staircase**.
+Size: **8 × 8 tiles**. Contains border walls, house floor, seeded-random furniture, workbench, storage chest, and exit door. Generated dining sets keep their paired chairs; owners can craft furniture and move any existing furniture in their personal house with **D** or **Pause → Decorate Home**. Moved functional furniture keeps working. Some houses have a **cellar staircase**.
 
 ### Cellar
 ![CellarFloor](public/assets/sprites/Cellars/CellarFloor.png) ![CellarWall](public/assets/sprites/Cellars/CellarWall.png) ![CellarChest](public/assets/sprites/Cellars/CellarChest.png) ![CellarBarrel](public/assets/sprites/Cellars/CellarBarrel.png) ![CellarBox](public/assets/sprites/Cellars/CellarBox.png) ![CellarTrap](public/assets/sprites/Cellars/CellarTrap.png) ![CellarStairsUp](public/assets/sprites/Cellars/CellarStairsUp.png)
@@ -820,6 +842,7 @@ sprites/
 | **S** | Open / close Character Stats |
 | **Q** | Open / close Quest Log |
 | **T** | Teleport to the front of your house / return to your saved location |
+| **D** | Open the home decorator while inside your personal house |
 | **C** / **Esc** | Close Crafting overlay |
 | **Esc** | Close any active overlay / pause menu |
 | **Enter** | Focus proximity chat input / send message |
@@ -830,6 +853,7 @@ sprites/
 | **Q button** (HUD) | Open Quest Log |
 | **T button** (HUD toolbar and large right-side touch button, like Q) | Teleport home / return to saved location |
 | **☰ button** (HUD) | Open Pause menu |
+| **Decorate Home** (Pause menu, inside your house) | Place crafted furniture or move any existing house furniture |
 | **♪ button** (HUD) | Music settings panel |
 | **Fullscreen button** | Toggle fullscreen (HUD, top-right) |
 
@@ -891,7 +915,7 @@ rpidigo/
 ├── vite.config.ts
 ├── database.rules.json
 ├── src/
-│   ├── main.ts                  ← Phaser bootstrap (16 scenes)
+│   ├── main.ts                  ← Phaser bootstrap (19 scenes)
 │   ├── firebase.ts              ← Firebase init
 │   ├── style.css
 │   ├── audio/
@@ -904,7 +928,7 @@ rpidigo/
 │   │   ├── recipes.ts
 │   │   ├── zones.ts
 │   │   ├── shop.ts
-│   │   └── quests.ts            ← 33 quest templates across 6 categories
+│   │   └── quests.ts            ← 76 quest templates across 3 categories
 │   ├── input/
 │   │   └── VirtualInput.ts      ← Mobile D-pad virtual input
 │   ├── player/
@@ -927,6 +951,7 @@ rpidigo/
 │   │   ├── DialogScene.ts
 │   │   ├── InventoryScene.ts
 │   │   ├── CraftScene.ts        ← craftsDone + craftedByItemId counters
+│   │   ├── DecorScene.ts        ← Owner-only saved home decoration
 │   │   ├── ShopScene.ts
 │   │   ├── StorageScene.ts
 │   │   ├── DeathScene.ts

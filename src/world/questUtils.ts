@@ -72,6 +72,22 @@ export function checkAndAdvanceQuestsLocally(player: PlayerInstance): QuestAdvan
   const active   = { ...(player.quests?.active ?? {}) } as Record<string, ActiveQuest>
   const completed = { ...(player.quests?.completed ?? {}) } as Record<string, { completedAt: number }>
 
+  for (const template of [...QUEST_TEMPLATES].sort((a, b) => a.order - b.order)) {
+    if (active[template.category] || completed[template.id]) continue
+    const quest: ActiveQuest = {
+      id: template.id,
+      category: template.category,
+      title: template.title,
+      description: template.description,
+      objectives: template.objectives,
+      rewardXp: template.rewardXp,
+      acceptedAt: Date.now(),
+    }
+    if (template.rewardGold !== undefined) quest.rewardGold = template.rewardGold
+    active[template.category] = quest
+    result.updates[`players/${player.id}/quests/active/${template.category}`] = quest
+  }
+
   for (const cat of Object.keys(active)) {
     // Keep completing and advancing within this category until we hit a quest
     // whose objectives are not yet met, or run out of quests.
@@ -97,7 +113,7 @@ export function checkAndAdvanceQuestsLocally(player: PlayerInstance): QuestAdvan
       const template = QUEST_TEMPLATES.find(t => t.id === quest!.id)
       const nextTemplate = template
         ? QUEST_TEMPLATES
-            .filter(t => t.category === template.category && t.order > template.order)
+            .filter(t => t.category === template.category && t.order > template.order && !completed[t.id])
             .sort((a, b) => a.order - b.order)[0]
         : undefined
 

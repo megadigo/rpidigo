@@ -6,6 +6,7 @@
  */
 import Phaser from 'phaser'
 import { getLocalPlayer, logout } from '../player/Auth.ts'
+import { houseRoomId } from '../world/HouseGen.ts'
 
 const KEY_BINDINGS: Array<[string, string]> = [
   ['↑ ↓ ← →', 'Move'],
@@ -14,6 +15,7 @@ const KEY_BINDINGS: Array<[string, string]> = [
   ['S',              'Open / close character stats'],
   ['Q',              'Open quest log'],
   ['T',              'Teleport home / return to saved location'],
+  ['D',              'Decorate your house'],
   ['Enter',          'Open / send chat'],
   ['Esc',            'Close overlay / pause menu'],
 ]
@@ -22,6 +24,7 @@ export class PauseScene extends Phaser.Scene {
   private _overlay: HTMLDivElement | null = null
   private _style:   HTMLStyleElement | null = null
   private _loggingOut = false
+  private _decorating = false
 
   constructor() {
     super({ key: 'PauseScene' })
@@ -29,7 +32,9 @@ export class PauseScene extends Phaser.Scene {
 
   create(): void {
     if (this.input.keyboard) {
-      this.input.keyboard.on('keydown-ESC', () => this._resume())
+      this.input.keyboard.on('keydown-ESC', () => {
+        if (!this._decorating) this._resume()
+      })
     }
     this._buildOverlay()
   }
@@ -39,6 +44,8 @@ export class PauseScene extends Phaser.Scene {
   private _buildOverlay(): void {
     const savedVol = parseFloat(localStorage.getItem('rpidigo.music.volume') ?? '0.5')
     const savedOn  = (localStorage.getItem('rpidigo.music.enabled') ?? 'true') === 'true'
+    const player = getLocalPlayer()
+    const atOwnHome = player.room === houseRoomId(player.house.x, player.house.y)
 
     this._style = document.createElement('style')
     this._style.textContent = PAUSE_CSS
@@ -52,6 +59,7 @@ export class PauseScene extends Phaser.Scene {
         <div id="pause-name">${_esc(getLocalPlayer().name)}</div>
 
         <div id="pause-actions">
+          ${atOwnHome ? '<button id="pause-decorate">Decorate Home</button>' : ''}
           <button id="pause-resume">Resume</button>
           <button id="pause-settings-btn">Settings</button>
           <button id="pause-logout">Log Out</button>
@@ -83,6 +91,14 @@ export class PauseScene extends Phaser.Scene {
     document.body.appendChild(this._overlay)
 
     this._overlay.querySelector('#pause-resume')!.addEventListener('click', () => this._resume())
+    this._overlay.querySelector('#pause-decorate')?.addEventListener('click', () => {
+      if (this._decorating) return
+      this._decorating = true
+      this.game.events.emit('openDecoration')
+      this.scene.get('DecorScene').events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        this._decorating = false
+      })
+    })
     this._overlay.querySelector('#pause-logout')!.addEventListener('click', () => void this._logout())
     this._overlay.querySelector('#pause-backoffice')?.addEventListener('click', () => {
       if (getLocalPlayer().name !== 'megadigo') return

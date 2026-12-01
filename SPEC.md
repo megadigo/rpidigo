@@ -155,10 +155,21 @@ All sprite paths are relative to `public/assets/sprites/`.
 | `workbench` | `House/WorkBench.png` | Crafting station (workshop, player house) |
 | `forge` | `House/Forge.png` | Crafting/decor station (workshop) |
 | `table` | `House/Table.png` | Dining table — placed with `chair_left`/`chair_right` |
-| `chair_left` | `House/ChairLeft.png` | Chair on the west side of a table |
-| `chair_right` | `House/ChairRight.png` | Chair on the east side of a table |
+| `chair_left` | `House/ChairLeft.png` | Walkable chair on the west side of a table |
+| `chair_right` | `House/ChairRight.png` | Walkable chair on the east side of a table |
 | `bed` | `House/Bed.png` | Furniture (residential, player house) |
 | `sofa` | `House/Sofa.png` | Furniture (tavern, chapel, residential) |
+| `book_closed` | `House/BookClose.png` | Walkable floor/table decoration |
+| `book_open` | `House/BookOpen.png` | Walkable floor/table decoration |
+| `cauldron` | `House/Cauldron.png` | Impassable furniture |
+| `chair_down` | `House/ChairDown.png` | Walkable chair facing down |
+| `chair_up` | `House/ChairUp.png` | Walkable chair facing up |
+| `flower` | `House/Flower.png` | Walkable decoration |
+| `kitchen_counter` | `House/KitchenCounter.png` | Impassable furniture |
+| `kitchen_sink` | `House/KitchenSink.png` | Impassable furniture |
+| `pen` | `House/Pen.png` | Walkable floor/table decoration |
+| `shelf` | `House/Shelf.png` | Impassable furniture |
+| `shelf_books` | `House/ShelfBooks.png` | Impassable bookshelf |
 | `chest` | `House/Chest.png` | Storage / loot chest |
 | `quest_board` | `World/Buildings/QuestBoard.png` | Barracks notice board *(copy in `House/` for custom art)* |
 | `dungeon_altar` | `Dungeon/DungeonAltar.png` | Chapel altar *(shared with dungeon)* |
@@ -232,9 +243,24 @@ Every enterable village building (house_hut, house_cabin, barracks, chapel, tave
   - **barracks**: quest_board (near top), 2–3 chests, optional briefing table with seating
   - **chapel**: dungeon_altar (near top-centre), 1–2 chests, optional sofa
 
-A table is always placed together with its two chairs (`chair_left` to the west, `chair_right` to the east) as a single unit — chairs never appear without an adjacent table.
+In generated room layouts, a dining table is placed together with its two chairs (`chair_left` to the west, `chair_right` to the east) as a single unit.
 
 Personal house registration supplies the world seed; the generator mixes it with house coordinates once to produce varied, deterministic interiors. Required furniture and the clear spawn/door walkway remain unchanged. Existing persisted interiors retain their layout and stored items; this fix changes only newly generated personal houses and introduces no map schema change.
+
+### Craftable furniture and home decoration (Step 36)
+- Players can craft and place the table, left/right/up/down chair orientations, sofa, bed, books, cauldron, flower, kitchen counter, sink, pen and shelves using workbench recipes. Decorative furniture is inventory-backed and distinct from functional fixtures such as the workbench, personal storage chest and vendor stall.
+- Chairs in all four directions allow normal-speed movement, including already-persisted generated and player-placed chairs. Other blocking furniture and occupied tiles still block movement. No map reset is needed.
+- Only the owner can change the layout of their personal house. Open the decorator with `D` inside the house or select **Decorate Home** from the Pause menu. Select crafted furniture from the inventory list, then tap/click an empty floor cell in the 8×8 room grid to place it. Tap any existing house furniture, including generated furniture and functional fixtures, then tap an empty floor cell to move it.
+- Tapping/clicking a previously placed decorative item picks it up and returns it to inventory, selecting it for repositioning. Placing consumes one inventory item.
+- Moving existing furniture preserves its tile type and metadata, so moved workbenches, personal storage chests and vendor stalls retain their function. Furniture remains in place if the save fails.
+- Furniture placements are stored as ordinary house room tile layers with `metadata.decorativeItemId`, using the existing `TileData` structure. Updates persist under the existing `map/{roomId}/{tileKey}` paths; no Firebase schema migration or map reset is required.
+- Do not allow placement over walls, exits, existing furniture, the owner’s current tile, or the required clear entrance path. Other players can see saved decorations but cannot edit them.
+- Save room tile and player inventory together with one Firebase multi-location update. On failure, leave the local inventory and room cache unchanged and show an error.
+- Existing houses with no player-placed furniture retain their current generated layout and required fixtures.
+
+### Craft recipe folders
+- The crafting list groups recipes into expandable folders by output type: Weapons, Armor, Tools, Consumables, Materials, Keys and Furniture. Only folders with recipes at the current station are shown.
+- All folders start closed; opening one closes any other open folder. Furniture appears last. Chair recipes are named and ordered Left, Right, Up, Down; the active folder and selected recipe remain visible after crafting.
 
 ### Room ID derivation
 The room ID `house_${tx.padStart(4,'0')}_${ty.padStart(4,'0')}` is derived deterministically from the building's world coordinates — no metadata storage is needed. Dungeon rooms use `dungeon_${tx:04d}_${ty:04d}_floor_{n}`. House cellars use `cellar_${tx:04d}_${ty:04d}`.
@@ -711,9 +737,11 @@ After gathering, the source tile changes to a depleted form and regenerates auto
 
 | Station | Location | Purpose |
 |---|---|---|
-| `workbench` | Inside player house | Basic weapons and tools from natural materials |
+| `workbench` | Inside player house | Basic weapons, tools and craftable decorative furniture from natural materials |
 | `workshop` | Village | Metal weapons; smelting `iron_ore` into `iron_ingot` |
 | `dungeon_altar` | Dungeon boss room | Rare and magic weapons from dungeon materials |
+
+Craftable furniture is available at the `workbench`; see [Craftable furniture and home decoration](#craftable-furniture-and-home-decoration-step-36). Crafted furniture remains an inventory item until placed in the owner's personal house, and can be picked up and repositioned without crafting it again.
 
 ### Intermediate processing
 
@@ -927,7 +955,8 @@ The game is built as a set of Phaser scenes. Scenes stack additively where noted
 Displayed once on first page load before any Firebase call is made.
 
 **Content:**
-- Full-screen screenshot background (darkened overlay for readability)
+- Full-screen parallax background: an oversized screenshot, translucent mist and subtle light motes drift at different speeds, periodically changing horizontal, vertical and diagonal direction. Extra image coverage prevents empty edges; the title and buttons remain stationary above a dark readability overlay.
+- Respect `prefers-reduced-motion` by keeping all background layers static. Background layers are decorative and ignore pointer input; scene shutdown removes the overlay, animations and ambient audio.
 - Game title **DIGON** in large gold monospace lettering
 - Short tagline
 - **Play** button → `LoginScene`
@@ -1096,7 +1125,7 @@ Opened anytime by pressing **`Q`**, tapping the **Q** HUD toolbar button (top-ri
 **Two-tab layout:**
 
 **Quests tab** (default)
-- Two category cards displayed in order: ⚔ Combat, 🪵 Gathering & Crafting.
+- Three category cards displayed in order: ⚔ Combat (26 quests), 🪵 Gathering & Crafting (30), 🗺 Exploration (20).
 - Each card shows:
   - Category label + `X / N quests completed` (or "All N complete!" when done).
   - Current active quest title and description.
@@ -1104,7 +1133,9 @@ Opened anytime by pressing **`Q`**, tapping the **Q** HUD toolbar button (top-ri
   - Reward line: `Reward: XP [+ Gold]`.
 - One quest per category is active at a time; completing it auto-advances to the next (higher `order`) quest in that category, immediately re-checking the new quest so any already-met follow-ups complete in a chain too.
 - New players start with the easiest quest in every category automatically.
-- Reward XP follows a softened-exponential curve shared by both categories (15 → 220 XP across 13 steps, +50 gold on the final quest of each category).
+- There are 76 quests: the original 38 stages plus one harder Stage II follow-up for every original quest, appended after the original stages within its category. Existing IDs, objectives and rewards remain unchanged.
+- Stage II preserves each original's objective counter keys and raises every goal beyond all earlier goals for the same counter. Goals remain cumulative lifetime totals. Final milestones include 1600 kills, 400 crafts with 3 shadow blades, 12000 traveled tiles, and 20 village / 60 dungeon visits.
+- Original rewards retain their softened curve. Stage II starts above each category's original maximum and adds 50 XP and 5 gold per stage. Finished categories resume at their first unfinished template on the next progress check; completed quests never grant rewards again. No schema change or Firebase map/player-data reset is required.
 
 **Counters tab**
 - Reads `players/{id}/progressCounters` from Firebase on open.

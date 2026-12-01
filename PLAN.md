@@ -455,3 +455,49 @@ Stock reservation and payment settlement are separate Firebase operations, not a
 2. ✅ Read editor documents directly for Save all changes, preserving whitespace and existing Pyodide syntax validation, conflict checks and atomic Firebase writes. Track document edits for discard warnings and lock editors during saves; failed saves retain drafts.
 3. ✅ Destroy editors before replacing configuration/player views and on backoffice shutdown. Keep mobile tables horizontally scrollable without page overflow.
 4. ✅ Bundle CodeMirror dependencies with Vite; Amen.pt only needs the uploaded contents of dist, including assets. No editor server, external CodeMirror CDN, database schema change or map reset is needed.
+
+## Step 36 - Craftable Furniture and Home Decoration ✅
+*Goal: let players craft furniture, place it in their own house, and rearrange or recover it later.*
+
+1. ✅ Add workbench recipes and inventory items for the existing dining table, chairs, sofa and bed plus the new books, cauldron, flower, kitchen fixtures, pen and shelves.
+2. ✅ Add an owner-only home decoration grid, opened with `D` or from the Pause menu. The grid works with mouse and touch; select crafted furniture to place it, tap crafted decor to pick it up, or tap existing house furniture to move it directly.
+3. ✅ Persist room tile and inventory changes together using Firebase multi-location updates. Tag placed items with `metadata.decorativeItemId`; preserve functional furniture tile types and metadata when moving, along with the clear entrance path. Non-owners cannot edit, and visitors see saved room tiles.
+4. ✅ Show valid floor cells, occupied/reserved tiles, the selected inventory item, and save/error feedback. Existing generated rooms remain usable when no decorations were added.
+5. ✅ Register every furniture sprite as an interior tile with correct passability; small tabletop decorations and all chair directions remain walkable while other larger furnishings block movement.
+6. ✅ **Checkpoint:** the production build passes. Manual authenticated Firebase testing should verify crafting, placement, pickup/reposition and persistence across house re-entry.
+
+> No Firebase schema change was needed: decoration uses existing `TileData` tile layers and optional metadata fields. No Firebase map reset is required.
+
+## Step 37 - Organized Crafting Folders
+*Goal: keep station recipe lists easy to browse as the item catalog grows.*
+
+1. ✅ Group recipes into expandable folders by output category and show folders relevant to the active station; start with all folders closed.
+2. ✅ Keep only one folder open at a time and put Furniture last. Label chair directions and order them Left, Right, Up, Down; preserve folder state and selection after crafting.
+3. ✅ **Checkpoint:** production build and TypeScript checks pass; verify all four chair recipes appear in the Furniture folder.
+
+## Step 38 - Doubled Quest Chains
+*Goal: double the existing quest catalog with harder stages without resetting player progress.*
+
+1. ✅ Add one Stage II follow-up for each original quest: 26 combat, 30 gathering/crafting and 20 exploration quests (76 total). Append the new stages after the originals, retaining every original ID, objective and reward.
+2. ✅ Increase lifetime goals beyond earlier thresholds for the same counters; increase Stage II rewards linearly above each category's original maximum.
+3. ✅ Resume previously finished categories at the first unfinished stage on the next progress check; preserve active quests and completion history, skip completed follow-ups and avoid duplicate rewards.
+4. ✅ Validate exact counts, stage order, harder objectives, original starting quests, category resumption and bulk-progress reward idempotence; run the production build. Regression command: `node --experimental-test-module-mocks --test scripts/test-quests.mjs`.
+
+No database schema change or Firebase map/player-data reset is needed.
+
+## Step 39 - Title-Screen Parallax
+*Goal: give the main title screen a slow, multidirectional background without moving the controls.*
+
+1. Add oversized screenshot, mist and light-mote layers with different drift speeds and periodic direction changes; keep dark shading and fixed title/buttons.
+2. Respect reduced-motion preferences, prevent uncovered edges, keep decorative layers out of input/accessibility navigation, and clean up on scene shutdown.
+3. Validate animation direction changes, mobile coverage, reduced motion and title-screen navigation; run the production build.
+
+No Firebase schema change or map reset is needed.
+
+## Step 40 - Walkable Chairs
+*Goal: allow normal-speed movement through all chair orientations.*
+
+1. Make left, right, up and down chairs passable in both tile registries, without changing their sprites, crafting or decoration placement.
+2. Verify movement through persisted chair tiles, normal movement speed and unchanged blocking by other furniture or occupants; run the production build.
+
+No schema change or Firebase map reset is needed; existing chairs use the same tile IDs.

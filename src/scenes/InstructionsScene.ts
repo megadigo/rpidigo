@@ -80,6 +80,7 @@ export class InstructionsScene extends Phaser.Scene {
                 <div class="key-row"><kbd>I</kbd></div>
                 <div class="key-row"><kbd>Q</kbd></div>
                 <div class="key-row"><kbd>T</kbd></div>
+                <div class="key-row"><kbd>D</kbd></div>
                 <div class="key-row"><kbd>Enter</kbd></div>
                 <div class="key-row"><kbd>Esc</kbd></div>
               </div>
@@ -89,11 +90,12 @@ export class InstructionsScene extends Phaser.Scene {
                 <div>Open inventory</div>
                 <div>Open quest log</div>
                 <div>Teleport home / return to saved location</div>
+                <div>Decorate your house (inside your home)</div>
                 <div>Open / send chat</div>
                 <div>Close any overlay</div>
               </div>
             </div>
-            <div class="hs-note">On mobile: D-pad directions on the left, <strong>A</strong>/<strong>I</strong>/<strong>Q</strong>/<strong>T</strong> action buttons on the right. Zoom starts at 2× for easier play.</div>
+            <div class="hs-note">On mobile: D-pad directions on the left, <strong>A</strong>/<strong>I</strong>/<strong>Q</strong>/<strong>T</strong> action buttons on the right. Open the Pause menu and tap <strong>Decorate Home</strong> while inside your house. Zoom starts at 2× for easier play.</div>
           </div>
 
           <!-- World -->
@@ -189,7 +191,8 @@ export class InstructionsScene extends Phaser.Scene {
             <p class="hs-p">
               Bring materials to a crafting station and press <kbd>A</kbd> to craft.
               The <strong>workbench</strong> (in your house) makes basic tools, wooden
-              weapons, leather armor, and potions. The village <strong>workshop</strong>
+              weapons, leather armor, potions and furniture. Press <kbd>D</kbd> inside
+              your home to place crafted furniture or rearrange any existing furniture. The village <strong>workshop</strong>
               forges iron gear from smelted ore. The <strong>dungeon altar</strong>
               crafts the rarest, most powerful equipment. Higher-tier recipes unlock
               at higher player levels.

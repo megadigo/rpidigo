@@ -489,7 +489,8 @@ export class VendorScene extends Phaser.Scene {
         texKey = `Armors/${ArmorRegistry.get(itemId).spriteFrame.replace('.png', '')}`
       } else if (ItemRegistry.has(itemId)) {
         const item = ItemRegistry.get(itemId)
-        texKey = `${item.category === 'tool' ? 'Tools' : 'Items'}/${item.spriteFrame.replace('.png', '')}`
+        const dir = item.category === 'furniture' ? 'House' : item.category === 'tool' ? 'Tools' : 'Items'
+        texKey = `${dir}/${item.spriteFrame.replace('.png', '')}`
       }
     } catch { /* ignore */ }
 

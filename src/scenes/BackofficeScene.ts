@@ -205,7 +205,7 @@ export class BackofficeScene extends Phaser.Scene {
       const slot = player.inventory[Number(canvas.dataset.item)]
       const definition = [...items, ...weapons, ...armors].find(item => item.id === slot.itemId)
       if (!definition) return
-      const directory = definition.category === 'weapon' ? 'Weapons' : definition.category === 'armor' ? 'Armors' : definition.category === 'tool' ? 'Tools' : 'Items'
+      const directory = definition.category === 'weapon' ? 'Weapons' : definition.category === 'armor' ? 'Armors' : definition.category === 'furniture' ? 'House' : definition.category === 'tool' ? 'Tools' : 'Items'
       const image = new Image()
       image.onload = () => { canvas.getContext('2d')?.drawImage(image, 0, 0, 16, 16, 0, 0, 16, 16) }
       image.src = `assets/sprites/${directory}/${definition.spriteFrame}`
@@ -504,7 +504,7 @@ export class BackofficeScene extends Phaser.Scene {
         definition = output
       }
       const directory = category === 'enemies' ? 'Enemies' : category === 'npcs' ? 'NPCs' : definition.category === 'weapon' ? 'Weapons'
-        : definition.category === 'armor' ? 'Armors' : definition.category === 'tool' ? 'Tools' : 'Items'
+        : definition.category === 'armor' ? 'Armors' : definition.category === 'furniture' ? 'House' : definition.category === 'tool' ? 'Tools' : 'Items'
       const image = new Image()
       image.onload = () => {
         const size = category === 'enemies' ? Number(definition.frameSize ?? 16) : 16

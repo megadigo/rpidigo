@@ -379,7 +379,7 @@ export class ShopScene extends Phaser.Scene {
         texKey = `Armors/${ArmorRegistry.get(itemId).spriteFrame.replace('.png', '')}`
       } else if (ItemRegistry.has(itemId)) {
         const item = ItemRegistry.get(itemId)
-        const dir  = item.category === 'tool' ? 'Tools' : 'Items'
+        const dir  = item.category === 'furniture' ? 'House' : item.category === 'tool' ? 'Tools' : 'Items'
         texKey = `${dir}/${item.spriteFrame.replace('.png', '')}`
       }
     } catch { /* ignore */ }

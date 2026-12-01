@@ -10,6 +10,24 @@ export const items: ItemDefinition[] = [
   { id: 'mushroom_item',name: 'Mushroom',    stackable: true,  maxStack: 20, spriteFrame: 'mushroom.png',    category: 'material' },
   { id: 'leather',      name: 'Leather',     stackable: true,  maxStack: 99, spriteFrame: 'leather.png',     category: 'material' },
 
+  // ── Craftable home furniture ──────────────────────────────────────────────
+  { id: 'furniture_table', name: 'Dining Table', stackable: true, maxStack: 20, spriteFrame: 'Table.png', category: 'furniture' },
+  { id: 'furniture_chair', name: 'Wooden Chair (Left)', stackable: true, maxStack: 20, spriteFrame: 'ChairLeft.png', category: 'furniture' },
+  { id: 'furniture_sofa',  name: 'Sofa',         stackable: true, maxStack: 20, spriteFrame: 'Sofa.png', category: 'furniture' },
+  { id: 'furniture_bed',   name: 'Bed',          stackable: true, maxStack: 20, spriteFrame: 'Bed.png', category: 'furniture' },
+  { id: 'furniture_book_closed', name: 'Closed Book', stackable: true, maxStack: 20, spriteFrame: 'BookClose.png', category: 'furniture' },
+  { id: 'furniture_book_open', name: 'Open Book', stackable: true, maxStack: 20, spriteFrame: 'BookOpen.png', category: 'furniture' },
+  { id: 'furniture_cauldron', name: 'Cauldron', stackable: true, maxStack: 20, spriteFrame: 'Cauldron.png', category: 'furniture' },
+  { id: 'furniture_chair_down', name: 'Wooden Chair (Down)', stackable: true, maxStack: 20, spriteFrame: 'ChairDown.png', category: 'furniture' },
+  { id: 'furniture_chair_right', name: 'Wooden Chair (Right)', stackable: true, maxStack: 20, spriteFrame: 'ChairRight.png', category: 'furniture' },
+  { id: 'furniture_chair_up', name: 'Wooden Chair (Up)', stackable: true, maxStack: 20, spriteFrame: 'ChairUp.png', category: 'furniture' },
+  { id: 'furniture_flower', name: 'Flower', stackable: true, maxStack: 20, spriteFrame: 'Flower.png', category: 'furniture' },
+  { id: 'furniture_kitchen_counter', name: 'Kitchen Counter', stackable: true, maxStack: 20, spriteFrame: 'KitchenCounter.png', category: 'furniture' },
+  { id: 'furniture_kitchen_sink', name: 'Kitchen Sink', stackable: true, maxStack: 20, spriteFrame: 'KitchenSink.png', category: 'furniture' },
+  { id: 'furniture_pen', name: 'Pen', stackable: true, maxStack: 20, spriteFrame: 'Pen.png', category: 'furniture' },
+  { id: 'furniture_shelf', name: 'Shelf', stackable: true, maxStack: 20, spriteFrame: 'Shelf.png', category: 'furniture' },
+  { id: 'furniture_shelf_books', name: 'Bookshelf', stackable: true, maxStack: 20, spriteFrame: 'ShelfBooks.png', category: 'furniture' },
+
   // ── Consumables ───────────────────────────────────────────────────────────
   { id: 'health_potion',  name: 'Health Potion',  stackable: true, maxStack: 20, spriteFrame: 'health_potion.png',  category: 'consumable' },
   { id: 'mana_potion',    name: 'Mana Potion',    stackable: true, maxStack: 20, spriteFrame: 'mana_potion.png',    category: 'consumable' },

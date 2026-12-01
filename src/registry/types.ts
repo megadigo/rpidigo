@@ -66,7 +66,7 @@ export interface ItemDefinition {
   stackable: boolean
   maxStack: number
   spriteFrame: string
-  category: 'material' | 'weapon' | 'armor' | 'consumable' | 'tool' | 'key'
+  category: 'material' | 'weapon' | 'armor' | 'consumable' | 'tool' | 'key' | 'furniture'
 }
 
 export interface WeaponDefinition extends ItemDefinition {

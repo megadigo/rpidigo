@@ -82,7 +82,7 @@ export class LoadingScene extends Phaser.Scene {
     }
     // Item icons (16×16) — routed by category to their new directories
     for (const item of items) {
-      const dir = item.category === 'tool' ? 'Tools' : 'Items'
+      const dir = item.category === 'furniture' ? 'House' : item.category === 'tool' ? 'Tools' : 'Items'
       const key = `${dir}/${item.spriteFrame.replace('.png', '')}`
       this.load.image(key, `assets/sprites/${dir}/${item.spriteFrame}`)
     }

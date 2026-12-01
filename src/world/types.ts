@@ -36,6 +36,8 @@ export interface TileData {
     direction?: string
     /** List of notable building types in the village (stored on street_sign / quest_board). */
     buildings?: string[]
+    /** Item ID for craftable furniture placed by the owner in their home. */
+    decorativeItemId?: string
   }
 }
 

@@ -4,6 +4,7 @@
  * Categories:
  *   combat    — kill enemies
  *   gathering — collect materials from the world / enemy drops, and craft items at stations
+ *   exploration — travel and visit houses, villages and dungeons
  *
  * One quest per category is active at a time.  On completion the engine
  * automatically activates the next quest (order + 1) in the same category,
@@ -14,11 +15,12 @@
  *
  * Reward XP follows a softened exponential curve (~25% growth per step) so early
  * quests are quick wins while later quests stay meaningful without overshadowing
- * combat-earned XP. Both categories use the same reward curve for balance.
+ * combat-earned XP. Stage II continues above each category's original maximum,
+ * adding 50 XP and 5 gold per stage rather than extending exponential growth.
  */
-import type { QuestTemplate, ActiveQuest, QuestCategory } from '../world/types.ts'
+import type { QuestTemplate, QuestObjective, ActiveQuest, QuestCategory } from '../world/types.ts'
 
-export const QUEST_TEMPLATES: QuestTemplate[] = [
+const ORIGINAL_QUEST_TEMPLATES: QuestTemplate[] = [
 
   // ── COMBAT ─────────────────────────────────────────────────────────────────
   {
@@ -312,13 +314,88 @@ export const QUEST_TEMPLATES: QuestTemplate[] = [
   },
 ]
 
+const STAGE_TWO_OBJECTIVES: Record<string, QuestObjective[]> = {
+  combat_1: [{ counterKey: 'enemiesKilledTotal', goal: 200, label: 'Defeat 200 enemies' }],
+  combat_2: [{ counterKey: 'enemiesKilledTotal', goal: 250, label: 'Defeat 250 enemies' }],
+  combat_3: [{ counterKey: 'killsByEnemyId.wolf', goal: 20, label: 'Kill 20 wolves' }],
+  combat_4: [{ counterKey: 'enemiesKilledTotal', goal: 350, label: 'Defeat 350 enemies' }],
+  combat_5: [{ counterKey: 'killsByEnemyId.crab', goal: 15, label: 'Kill 15 crabs' }],
+  combat_6: [{ counterKey: 'enemiesKilledTotal', goal: 500, label: 'Defeat 500 enemies' }],
+  combat_7: [{ counterKey: 'killsByEnemyId.bandit', goal: 30, label: 'Kill 30 bandits' }],
+  combat_8: [{ counterKey: 'enemiesKilledTotal', goal: 700, label: 'Defeat 700 enemies' }],
+  combat_9: [{ counterKey: 'killsByEnemyId.wolf', goal: 40, label: 'Kill 40 wolves' }],
+  combat_10: [{ counterKey: 'enemiesKilledTotal', goal: 950, label: 'Defeat 950 enemies' }],
+  combat_11: [{ counterKey: 'killsByEnemyId.bandit', goal: 60, label: 'Kill 60 bandits' }],
+  combat_12: [{ counterKey: 'enemiesKilledTotal', goal: 1250, label: 'Defeat 1250 enemies' }],
+  combat_13: [{ counterKey: 'enemiesKilledTotal', goal: 1600, label: 'Defeat 1600 enemies' }],
+  gather_3: [{ counterKey: 'collectedByItemId.wood', goal: 100, label: 'Collect 100 wood' }],
+  gather_4: [{ counterKey: 'collectedByItemId.stone', goal: 100, label: 'Collect 100 stone' }],
+  gather_mushroom_1: [{ counterKey: 'collectedByItemId.mushroom_item', goal: 40, label: 'Collect 40 mushrooms' }],
+  gather_2: [{ counterKey: 'collectedByItemId.leather', goal: 40, label: 'Collect 40 leather' }],
+  gather_1: [{ counterKey: 'craftsDone', goal: 100, label: 'Complete 100 crafts' }],
+  gather_5: [{ counterKey: 'craftsDone', goal: 140, label: 'Complete 140 crafts' }],
+  gather_7: [{ counterKey: 'collectedByItemId.wood', goal: 160, label: 'Collect 160 wood' }],
+  gather_8: [{ counterKey: 'collectedByItemId.stone', goal: 160, label: 'Collect 160 stone' }],
+  gather_mushroom_2: [{ counterKey: 'collectedByItemId.mushroom_item', goal: 80, label: 'Collect 80 mushrooms' }],
+  gather_6: [{ counterKey: 'collectedByItemId.leather', goal: 80, label: 'Collect 80 leather' }],
+  gather_10: [{ counterKey: 'collectedByItemId.iron_ore', goal: 60, label: 'Collect 60 iron ore' }],
+  gather_11: [
+    { counterKey: 'collectedByItemId.wood', goal: 250, label: 'Collect 250 wood' },
+    { counterKey: 'collectedByItemId.stone', goal: 250, label: 'Collect 250 stone' },
+  ],
+  gather_9: [
+    { counterKey: 'craftsDone', goal: 200, label: 'Complete 200 crafts' },
+    { counterKey: 'craftedByItemId.leather_chestplate', goal: 3, label: 'Craft 3 leather chestplates' },
+  ],
+  gather_12: [
+    { counterKey: 'craftsDone', goal: 280, label: 'Complete 280 crafts' },
+    { counterKey: 'craftedByItemId.iron_sword', goal: 3, label: 'Forge 3 iron swords' },
+  ],
+  gather_13: [
+    { counterKey: 'craftsDone', goal: 400, label: 'Complete 400 crafts' },
+    { counterKey: 'craftedByItemId.shadow_blade', goal: 3, label: 'Forge 3 shadow blades' },
+  ],
+  explore_1: [{ counterKey: 'houseEntered', goal: 5, label: 'Enter your house 5 times' }],
+  explore_2: [{ counterKey: 'distanceTraveled', goal: 4000, label: 'Travel 4000 tiles' }],
+  explore_3: [{ counterKey: 'villagesVisited', goal: 8, label: 'Discover 8 villages' }],
+  explore_4: [{ counterKey: 'dungeonsVisited', goal: 20, label: 'Enter 20 dungeons' }],
+  explore_5: [{ counterKey: 'housesVisited', goal: 15, label: 'Visit 15 other houses' }],
+  explore_6: [{ counterKey: 'distanceTraveled', goal: 7000, label: 'Travel 7000 tiles' }],
+  explore_7: [{ counterKey: 'villagesVisited', goal: 12, label: 'Discover 12 villages' }],
+  explore_8: [{ counterKey: 'dungeonsVisited', goal: 35, label: 'Enter 35 dungeons' }],
+  explore_9: [{ counterKey: 'distanceTraveled', goal: 12000, label: 'Travel 12000 tiles' }],
+  explore_10: [
+    { counterKey: 'villagesVisited', goal: 20, label: 'Discover 20 villages' },
+    { counterKey: 'dungeonsVisited', goal: 60, label: 'Enter 60 dungeons' },
+  ],
+}
+
+export const QUEST_TEMPLATES: QuestTemplate[] = [
+  ...ORIGINAL_QUEST_TEMPLATES,
+  ...ORIGINAL_QUEST_TEMPLATES.map((quest): QuestTemplate => {
+    const chain = ORIGINAL_QUEST_TEMPLATES.filter(template => template.category === quest.category)
+    const objectives = STAGE_TWO_OBJECTIVES[quest.id]
+    if (!objectives) throw new Error(`Missing Stage II objectives for quest "${quest.id}"`)
+    return {
+      ...quest,
+      id: `${quest.id}_stage_2`,
+      order: chain.length + quest.order,
+      title: `${quest.title} II`,
+      description: `Stage II: ${quest.description} Complete the tougher lifetime goals below.`,
+      objectives,
+      rewardXp: Math.max(...chain.map(template => template.rewardXp)) + quest.order * 50,
+      rewardGold: Math.max(...chain.map(template => template.rewardGold ?? 0)) + quest.order * 5,
+    }
+  }),
+]
+
 /** Returns the first quest in each category as initial active quests for a new player. */
 export function getFirstQuestsByCategory(): Record<string, ActiveQuest> {
   const now = Date.now()
   const result: Record<string, ActiveQuest> = {}
   const seen = new Set<QuestCategory>()
 
-  for (const t of QUEST_TEMPLATES.sort((a, b) => a.order - b.order)) {
+  for (const t of [...QUEST_TEMPLATES].sort((a, b) => a.order - b.order)) {
     if (seen.has(t.category)) continue
     seen.add(t.category)
     const q: ActiveQuest = {
