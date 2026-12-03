@@ -61,7 +61,8 @@ export class LoadingScene extends Phaser.Scene {
     })
     // Tile spritesheets — derived from TILE_DEFS in TilemapRenderer (frame 0 convention)
     for (const key of getTileSheets()) {
-      this.load.spritesheet(key, `assets/sprites/${key}.png`, { frameWidth: 16, frameHeight: 16 })
+      const size = key === 'World/Buildings/DungeonFinalBoss' ? 32 : 16
+      this.load.spritesheet(key, `assets/sprites/${key}.png`, { frameWidth: size, frameHeight: size })
     }
     // Champion spritesheets (80×128 — 5 frames × 8 rows: walk + attack)
     for (const [id, file] of Object.entries(CHAMPION_FILES)) {
@@ -164,16 +165,16 @@ export class LoadingScene extends Phaser.Scene {
       if (house) {
         await ensureChunk(Math.floor(house.x / 32), Math.floor(house.y / 32))
         const existing = getTile(house.x, house.y)
-        const hasHut = existing && [existing.g, ...(existing.m ?? [])].includes('house_hut')
-        if (!hasHut) {
-          const houseTile: TileData = { g: 'grass', m: ['house_hut'] }
+        const hasHouse = existing && [existing.g, ...(existing.m ?? [])].some(type => type === 'house_hut' || type === 'player_house')
+        if (!hasHouse) {
+          const houseTile: TileData = { g: 'grass', m: ['player_house'] }
           setTile(house.x, house.y, houseTile)
           void update(ref(db), { [overworldTilePath(house.x, house.y)]: houseTile })
         }
       }
 
       await this.setProgress(0.6, 'Loading AI runtime…')
-      // Loads Pyodide WASM from CDN; continues silently if offline or blocked.
+      // The game requires Pyodide for enemy and NPC behavior.
       await loadPyodideRuntime()
 
       // Saved positions may become blocked after world changes or regeneration.

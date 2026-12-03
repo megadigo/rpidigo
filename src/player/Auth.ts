@@ -15,6 +15,7 @@ import type { TileData } from '../world/types.ts'
 import { getFirstQuestsByCategory } from '../data/quests.ts'
 import { TileRegistry } from '../registry/registries.ts'
 import { getTileEntryType, isTileRoomExit } from '../renderer/TilemapRenderer.ts'
+import { isValidStartingPosition } from '../world/spawnBands.ts'
 let _localPlayer: PlayerInstance | null = null
 
 export function getLocalPlayer(): PlayerInstance {
@@ -171,8 +172,12 @@ export async function logout(): Promise<void> {
 
 async function findSpawnAndHouse(onProgress: (message: string) => void = () => {}): Promise<{ x: number; y: number; housePos: { x: number; y: number } }> {
   exitRoom()
-  const chunkX = 2 + Math.floor(Math.random() * 27)
-  const chunkY = 2 + Math.floor(Math.random() * 27)
+  const edgeChunks = [0, 1, 2, 28, 29, 30]
+  const edgeChunk = edgeChunks[Math.floor(Math.random() * edgeChunks.length)]
+  const otherChunk = Math.floor(Math.random() * 31)
+  const verticalEdge = Math.random() < 0.5
+  const chunkX = verticalEdge ? edgeChunk : otherChunk
+  const chunkY = verticalEdge ? otherChunk : edgeChunk
   onProgress('Loading your starting area...')
   await ensureChunk(chunkX, chunkY)
   const chunkRef = ref(db, `map/0/${chunkKey(chunkX, chunkY)}`)
@@ -182,7 +187,7 @@ async function findSpawnAndHouse(onProgress: (message: string) => void = () => {
   const candidates: { x: number; y: number }[] = []
   for (let x = chunkX * CHUNK_SIZE + 2; x < (chunkX + 1) * CHUNK_SIZE - 2; x++) {
     for (let y = chunkY * CHUNK_SIZE + 3; y < (chunkY + 1) * CHUNK_SIZE - 1; y++) {
-      candidates.push({ x, y })
+      if (isValidStartingPosition(x, y)) candidates.push({ x, y })
     }
   }
   for (let index = candidates.length - 1; index > 0; index--) {
@@ -217,7 +222,8 @@ async function findSpawnAndHouse(onProgress: (message: string) => void = () => {
           next[tileKey(candidate.x + offsetX, candidate.y + offsetY)] = { g: 'grass' }
         }
       }
-      next[tileKey(candidate.x, candidate.y - 2)] = { g: 'grass', m: ['house_hut'] }
+      next[tileKey(candidate.x, candidate.y - 2)] = { g: 'grass', m: ['player_house'] }
+      next[tileKey(candidate.x + 1, candidate.y - 2)] = { g: 'grass', m: ['home_plaque'] }
       return next
     }
     return undefined

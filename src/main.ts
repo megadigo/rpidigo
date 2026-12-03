@@ -2,6 +2,7 @@ import './style.css'
 import Phaser from 'phaser'
 import { bootstrapRegistries } from './registry/bootstrap'
 import { IntroScene } from './scenes/IntroScene'
+import { StoryScene } from './scenes/StoryScene'
 import { InstructionsScene } from './scenes/InstructionsScene'
 import { LoginScene } from './scenes/LoginScene'
 import { LoadingScene } from './scenes/LoadingScene'
@@ -34,7 +35,7 @@ async function main(): Promise<void> {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,
     },
-    scene: [IntroScene, InstructionsScene, LoginScene, LoadingScene, GameScene, HudScene, DialogScene, InventoryScene, CraftScene, DecorScene, ShopScene, StorageScene, VendorScene, DeathScene, PauseScene, LevelUpScene, StatsScene, QuestScene, BackofficeScene],
+    scene: [IntroScene, StoryScene, InstructionsScene, LoginScene, LoadingScene, GameScene, HudScene, DialogScene, InventoryScene, CraftScene, DecorScene, ShopScene, StorageScene, VendorScene, DeathScene, PauseScene, LevelUpScene, StatsScene, QuestScene, BackofficeScene],
   })
 }
 

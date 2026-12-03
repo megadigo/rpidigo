@@ -1,16 +1,15 @@
 /**
  * InstructionsScene — How to Play screen accessible from the title screen.
- * Uses DOM for layout. Sprites are drawn from their raw PNG files (frame 0,
- * 16×16 source → 32×32 display) using the HTML Canvas API so no Phaser
- * texture loading is required at this pre-login stage.
+ * Uses DOM for layout. Sprites are drawn from frame 0 of their raw PNG files
+ * using the HTML Canvas API so no Phaser texture loading is required.
  */
 import Phaser from 'phaser'
 
 // Sprite paths relative to the public root
 const S = (path: string) => `assets/sprites/${path}`
 
-// [canvas-id, sprite-path] pairs loaded after the DOM is built
-type SpriteEntry = [string, string]
+// [canvas-id, sprite-path, optional frame size] entries loaded after the DOM is built
+type SpriteEntry = [string, string, number?]
 
 const SPRITES: SpriteEntry[] = [
   // Players
@@ -19,6 +18,7 @@ const SPRITES: SpriteEntry[] = [
   ['sp-wolf',     S('Enemies/wolf.png')],
   ['sp-skeleton', S('Enemies/skeleton.png')],
   ['sp-slime',    S('Enemies/slime_weak.png')],
+  ['sp-red-dragon', S('Enemies/red_dragon.png'), 88],
   // NPCs
   ['sp-healer',   S('NPCs/healer_standard.png')],
   ['sp-merchant', S('NPCs/merchant_standard.png')],
@@ -144,6 +144,25 @@ export class InstructionsScene extends Phaser.Scene {
             </p>
           </div>
 
+          <!-- Final dungeon -->
+          <div class="hs">
+            <div class="hs-title">Final Dungeon</div>
+            <div class="hs-sprite-row">
+              ${sp('sp-red-dragon', 'Digon the Dragon', 88)}
+            </div>
+            <p class="hs-p">
+              Enemies grow stronger as you approach the center of the world.
+              The final dungeon lies at the center and contains three times as
+              many ordinary enemies as a comparable dungeon, each with five
+              times the HP and attack power.
+            </p>
+            <p class="hs-p">
+              <strong>Digon the Dragon</strong> awaits on the last floor. Bring
+              other well-equipped, high-level players: this boss is exceptionally
+              strong. When it falls, the shared game ends for everyone.
+            </p>
+          </div>
+
           <!-- Quests -->
           <div class="hs">
             <div class="hs-title">Quests</div>
@@ -237,7 +256,7 @@ export class InstructionsScene extends Phaser.Scene {
 
   private _loadSprites(): void {
     if (!this._overlay) return
-    for (const [id, path] of SPRITES) {
+    for (const [id, path, frameSize = 16] of SPRITES) {
       const canvas = this._overlay.querySelector<HTMLCanvasElement>(`#${id}`)
       if (!canvas) continue
       const img = new Image()
@@ -245,7 +264,7 @@ export class InstructionsScene extends Phaser.Scene {
         const ctx = canvas.getContext('2d')
         if (!ctx) return
         ctx.imageSmoothingEnabled = false
-        ctx.drawImage(img, 0, 0, 16, 16, 0, 0, 32, 32)
+        ctx.drawImage(img, 0, 0, frameSize, frameSize, 0, 0, canvas.width, canvas.height)
       }
       img.src = path
     }
@@ -271,9 +290,9 @@ export class InstructionsScene extends Phaser.Scene {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function sp(id: string, label: string): string {
+function sp(id: string, label: string, size = 32): string {
   return `<div class="hs-sprite">
-    <canvas id="${id}" width="32" height="32"></canvas>
+    <canvas id="${id}" width="${size}" height="${size}"${label ? ` role="img" aria-label="${label}"` : ''}></canvas>
     ${label ? `<div class="hs-sprite-label">${label}</div>` : ''}
   </div>`
 }

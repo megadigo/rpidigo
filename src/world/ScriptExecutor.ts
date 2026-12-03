@@ -6,8 +6,8 @@
  *  - Oldest first: entities sorted by lastLogicAt ascending so the most
  *    overdue one always runs next.
  *  - Respects per-entity tick intervals (derived from speed: slow/normal/fast).
- *  - Performance-friendly: stops after BUDGET_MS wall-clock milliseconds each
- *    frame; remaining overdue entities are deferred to the next frame.
+ *  - Performance-friendly: runs at least one overdue script, then stops after
+ *    BUDGET_MS wall-clock milliseconds; remaining work is deferred.
  *
  * Ownership model:
  *  A player claims an entity by writing its own playerId to
@@ -30,7 +30,7 @@
  *   speak(text)           — emit a chat message in the current room
  *   set_memory(key, val)  — persist a value across ticks
  */
-import { ref, onValue, update, query, orderByChild, equalTo } from 'firebase/database'
+import { ref, get, onValue, update, query, orderByChild, equalTo, runTransaction } from 'firebase/database'
 import { db } from '../firebase.ts'
 import { isPassable, getSpeedMod } from './CollisionMap.ts'
 import { getLocalPlayer } from '../player/Auth.ts'
@@ -38,6 +38,7 @@ import type { EnemyInstance, NpcInstance } from './types.ts'
 import { EnemyRegistry, NpcRegistry } from '../registry/registries.ts'
 import { getBehaviorSource } from './BehaviorLibrary.ts'
 import { directionFromVelocity } from '../renderer/SpriteAnim.ts'
+import { isFinalDungeonRoom } from './DungeonGen.ts'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -95,7 +96,8 @@ export function validateBehaviorSource(source: string): void {
 /**
  * Dynamically loads the Pyodide WASM runtime from CDN and registers it.
  * Safe to call multiple times — resolves immediately if already loaded.
- * Never throws; logs a warning on failure so the game continues without AI.
+ * Throws when the runtime cannot be initialized so gameplay does not start
+ * with entity AI disabled.
  */
 export async function loadPyodideRuntime(): Promise<void> {
   if (_pyodide) return
@@ -107,11 +109,11 @@ export async function loadPyodideRuntime(): Promise<void> {
       loadPyodide(opts: { indexURL: string }): Promise<PyodideInterface>
     }
     const py = await mod.loadPyodide({ indexURL: PYODIDE_CDN })
-    setPyodide(py)
     // Pre-import the random module so entity scripts can call random.randint() etc.
     py.runPython('import random')
+    setPyodide(py)
   } catch (err) {
-    console.warn('[ScriptExecutor] Pyodide failed to load — entity AI disabled.', err)
+    throw new Error('Unable to load enemy AI. Check your connection and reload the game.', { cause: err })
   }
 }
 
@@ -130,6 +132,7 @@ export interface NearbyPlayer {
 
 export class ScriptExecutor {
   private _room = ''
+  private readonly _pendingFinalActions = new Set<string>()
 
   /** Full EnemyInstance data for the current room, keyed by entity id. */
   private _enemies = new Map<string, EnemyInstance>()
@@ -198,7 +201,6 @@ export class ScriptExecutor {
     if (!_pyodide || !this._room) return
 
     const now       = Date.now()
-    const budgetEnd = performance.now() + BUDGET_MS
     const playerId  = getLocalPlayer().id
 
     // ── Collect all entities in vicinity ──────────────────────────────────
@@ -212,6 +214,7 @@ export class ScriptExecutor {
 
     for (const [id, e] of this._enemies) {
       if (e.hp <= 0) continue  // skip dead enemies
+      if (this._pendingFinalActions.has(id)) continue
       if (Math.max(Math.abs(e.x - playerX), Math.abs(e.y - playerY)) > VICINITY_RADIUS) continue
 
       const tickMs    = this._enemyTickMs(e.templateId)
@@ -219,11 +222,17 @@ export class ScriptExecutor {
       const speedMod       = Math.max(0.1, getSpeedMod(e.x, e.y))
       const effectiveTickMs = tickMs / speedMod
       const ownedByUs = e.executingPlayerId === playerId
-      const free      = e.executingPlayerId === null
+      const free      = e.executingPlayerId == null
       const stale     = !free && !ownedByUs && (now - e.lastLogicAt > CLAIM_TTL_MS)
 
       // Claim any entity that is free or whose previous owner went offline
-      if (free || stale) this._claim('enemies', id, e, playerId)
+      if (free || stale) {
+        if (isFinalDungeonRoom(this._room)) {
+          this._claimFinalEnemy(id, playerId, now)
+          continue
+        }
+        this._claim('enemies', id, e, playerId)
+      }
 
       if ((ownedByUs || free || stale) && now - e.lastLogicAt >= effectiveTickMs) {
         overdue.push({ kind: 'enemy', id, entity: e, tickMs: effectiveTickMs })
@@ -249,9 +258,12 @@ export class ScriptExecutor {
     overdue.sort((a, b) => a.entity.lastLogicAt - b.entity.lastLogicAt)
 
     // ── Execute within budget ─────────────────────────────────────────────
+    const budgetEnd = performance.now() + BUDGET_MS
+    let executed = false
     for (const { kind, id, entity } of overdue) {
-      if (performance.now() >= budgetEnd) break
+      if (executed && performance.now() >= budgetEnd) break
       this._runScript(kind, id, entity, now, nearbyPlayers, onAttack)
+      executed = true
     }
   }
 
@@ -260,6 +272,7 @@ export class ScriptExecutor {
   /** Release all claims and unsubscribe. Call when the scene shuts down. */
   destroy(): void {
     this._releaseAll()
+    this._room = ''
     if (this._enemyUnsub) { this._enemyUnsub(); this._enemyUnsub = null }
     if (this._npcUnsub)   { this._npcUnsub();   this._npcUnsub   = null }
   }
@@ -286,14 +299,36 @@ export class ScriptExecutor {
     void update(ref(db), { [`entities/${collection}/${id}/executingPlayerId`]: playerId })
   }
 
+  private _claimFinalEnemy(id: string, playerId: string, now: number): void {
+    this._pendingFinalActions.add(id)
+    const enemyRef = ref(db, `entities/enemies/${id}`)
+    const room = this._room
+    void get(enemyRef).then(() => runTransaction(enemyRef, (enemy: EnemyInstance | null) => {
+      if (this._room !== room || !enemy || enemy.hp <= 0 || (enemy.executingPlayerId != null
+          && enemy.executingPlayerId !== playerId && now - enemy.lastLogicAt <= CLAIM_TTL_MS)) return undefined
+      return { ...enemy, executingPlayerId: playerId, lastLogicAt: now }
+    }, { applyLocally: false })).catch(error => {
+      console.error('[ScriptExecutor] Unable to claim final dungeon enemy', error)
+    }).finally(() => this._pendingFinalActions.delete(id))
+  }
+
   private _releaseAll(): void {
     let playerId: string | null = null
     try { playerId = getLocalPlayer().id } catch { return }
 
     const rel: Record<string, null> = {}
-    for (const [id, e] of this._enemies)
-      if (e.executingPlayerId === playerId)
+    for (const [id, e] of this._enemies) {
+      if (e.executingPlayerId === playerId && isFinalDungeonRoom(this._room)) {
+        void runTransaction(ref(db, `entities/enemies/${id}`), (current: EnemyInstance | null) => {
+          if (!current || current.executingPlayerId !== playerId) return undefined
+          return { ...current, executingPlayerId: null }
+        }, { applyLocally: false }).catch(error => {
+          console.error('[ScriptExecutor] Unable to release final dungeon enemy', error)
+        })
+      } else if (e.executingPlayerId === playerId) {
         rel[`entities/enemies/${id}/executingPlayerId`] = null
+      }
+    }
     for (const [id, n] of this._npcs)
       if (n.executingPlayerId === playerId)
         rel[`entities/npcs/${id}/executingPlayerId`] = null
@@ -337,13 +372,7 @@ export class ScriptExecutor {
     if (changedSource) actions.setState = 'idle'
 
     // Resolve power before the try block so it's in scope at the onAttack call site
-    let power = (entity as EnemyInstance).power ?? 10
-    if (kind === 'enemy') {
-      try {
-        const def = EnemyRegistry.get((entity as EnemyInstance).templateId)
-        power = def.basePower
-      } catch { /* use defaults */ }
-    }
+    const power = entity.power
 
     try {
       // ── Inject read-only context ─────────────────────────────────────────
@@ -419,6 +448,32 @@ export class ScriptExecutor {
     const hasSpeech    = !!actions.speak
     const hasAttack    = !!actions.attack
     const memoryChanged = Object.entries(actions.memory ?? {}).some(([key, value]) => entity.memory?.[key] !== value)
+
+    if (kind === 'enemy' && isFinalDungeonRoom(this._room)) {
+      const room = this._room
+      const playerId = getLocalPlayer().id
+      const target = nearbyPlayers.find(p => p.id === actions.attack)
+      const facing = target ? directionFromVelocity(target.x - entity.x, target.y - entity.y) : undefined
+      this._pendingFinalActions.add(id)
+      void runTransaction(ref(db, `entities/enemies/${id}`), (current: EnemyInstance | null) => {
+        if (!current || current.hp <= 0 || current.room !== room || current.executingPlayerId !== playerId) return undefined
+        return {
+          ...current, x: newX, y: newY, state: newState, memory: newMemory, lastLogicAt: now,
+          ...(target && { facing, attackedAt: now }),
+        }
+      }, { applyLocally: false }).then(result => {
+        if (!result.committed || this._room !== room) return
+        if (actions.speak) {
+          void update(ref(db), { [`chat/${room}/_ai_${id}_${now}`]: {
+            sender: entity.templateId, x: newX, y: newY, text: actions.speak, timestamp: now, system: true,
+          } })
+        }
+        if (actions.attack && onAttack) onAttack(id, actions.attack, power, entity.templateId)
+      }).catch(error => {
+        console.error('[ScriptExecutor] Unable to save final dungeon enemy action', error)
+      }).finally(() => this._pendingFinalActions.delete(id))
+      return
+    }
 
     // ── Optimistic local cache update (avoids double-tick this frame) ────
     entity.x           = newX

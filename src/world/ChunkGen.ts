@@ -11,6 +11,8 @@ import { generateDungeon } from './DungeonGen.ts'
 import { generateHouseRoom } from './HouseGen.ts'
 import { generateCellarRoom } from './CellarGen.ts'
 import { EnemyRegistry } from '../registry/registries.ts'
+import { scaledEnemyStats } from './enemyScaling.ts'
+import { isNearFinalDungeon } from './spawnExclusion.ts'
 
 const CELLAR_SEED_OFFSET = 0x51e11a2
 
@@ -111,31 +113,23 @@ function rollEnemy(
   let picked = table[0]
   for (const e of table) { roll -= e.weight; if (roll <= 0) { picked = e; break } }
 
-  let base = picked.id, variant = 'standard'
-  let hp = 40, power = 10, behaviorId = 'patrol_only'
-  let carriedGold = 0
-  try {
-    const def = EnemyRegistry.get(picked.id)
-    base   = def.baseType
-    variant = def.variant
-    hp     = def.baseHp
-    power  = def.basePower
-    behaviorId = def.behaviorScript
-    carriedGold = rollEnemyInitialCarriedGold(def.lootTable, rand)
-  } catch { /* unknown template — keep fallback values */ }
+  const def = EnemyRegistry.get(picked.id)
+  const { level, hp, power } = scaledEnemyStats(def, x, y)
+  const carriedGold = rollEnemyInitialCarriedGold(def.lootTable, rand)
 
   return {
     id: `enemy_${x}_${y}_${seed & 0xffff}`,
     templateId: picked.id,
-    baseType: base,
-    variant,
-    hp, maxHp: hp, mp: 0, maxMp: 0, power,
+    baseType: def.baseType,
+    variant: def.variant,
+    level,
+    hp, maxHp: hp, mp: def.baseMp, maxMp: def.baseMp, power,
     room: '0', x, y,
     spawnRoom: '0', spawnX: x, spawnY: y,
     state: 'idle',
     executingPlayerId: null,
     lastLogicAt: 0,
-    behaviorId,
+    behaviorId: def.behaviorScript,
     memory: {},
     carriedGold,
   }
@@ -196,6 +190,13 @@ export function generateChunk(
         continue
       }
 
+      if (isNearFinalDungeon(x, y)) {
+        tiles[key] = x === 499 && y === 499
+          ? { g: 'grass', m: ['final_dungeon_entrance'] }
+          : { g: 'grass' }
+        continue
+      }
+
       // Village stamp takes highest priority
       if (villageTiles.has(key)) {
         tiles[key] = villageTiles.get(key)!
@@ -236,7 +237,7 @@ export function generateChunk(
       tiles[key] = tileLayers
 
       // Enemy spawn roll (skip impassable positions)
-      if (isPassableTile(tiles[key])) {
+      if (!isNearFinalDungeon(x, y) && isPassableTile(tiles[key])) {
         const enemy = rollEnemy(zone, x, y, seed, rand)
         if (enemy) enemies.push(enemy)
       }
@@ -272,7 +273,7 @@ function isPassableTile(tile: TileData): boolean {
     'tree_oak', 'tree_pine', 'coconut_tree', 'rock_small', 'rock_large', 'moss_rock',
     'cactus', 'water_shallow', 'water_deep', 'oasis_water',
     'dungeon_wall', 'dungeon_pillar',
-    'house_hut', 'house_cabin', 'barracks', 'chapel', 'tavern', 'workshop',
+    'house_hut', 'house_cabin', 'player_house', 'barracks', 'chapel', 'tavern', 'workshop',
     'well', 'tombstone', 'void',
   ])
   if (blocked.has(tile.g)) return false

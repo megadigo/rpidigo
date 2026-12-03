@@ -104,6 +104,8 @@ export const TILE_DEFS: Record<string, TileDef> = {
   cobblestone:         { sprite: 'World/Ground/Cobblestone',             layer: 'GROUND' },
   house_hut:           { sprite: 'World/Buildings/Huts',                 layer: 'MIDDLE', impassable: true, entry: 'house' },
   house_cabin:         { sprite: 'World/Buildings/Houses',               layer: 'MIDDLE', impassable: true, entry: 'house' },
+  player_house:        { sprite: 'World/Buildings/PlayerHouse',          layer: 'MIDDLE', impassable: true, entry: 'house' },
+  home_plaque:         { sprite: 'World/Buildings/StreetSign',           layer: 'MIDDLE' },
   barracks:            { sprite: 'World/Buildings/Barracks',             layer: 'MIDDLE', impassable: true, entry: 'house' },
   chapel:              { sprite: 'World/Buildings/Chapels',              layer: 'MIDDLE', impassable: true, entry: 'house' },
   tavern:              { sprite: 'World/Buildings/Taverns',              layer: 'MIDDLE', impassable: true, entry: 'house' },
@@ -117,6 +119,7 @@ export const TILE_DEFS: Record<string, TileDef> = {
   wheat_field:         { sprite: 'World/Nature/Wheatfield',              layer: 'MIDDLE', speedMod: 0.8 },
   // ── Dungeon entrance (world-visible) ──────────────────────────────────────
   dungeon_entrance:    { sprite: 'World/Buildings/DungeonEntrance',      layer: 'MIDDLE', entry: 'dungeon' },
+  final_dungeon_entrance: { sprite: 'World/Buildings/DungeonFinalBoss', layer: 'MIDDLE', entry: 'dungeon' },
   dungeon_floor:       { sprite: 'Dungeon/DungeonFloor',            layer: 'GROUND' },
   dungeon_wall:        { sprite: 'Dungeon/DungeonWall',             layer: 'MIDDLE', impassable: true },
   dungeon_stairs_down: { sprite: 'Dungeon/StairDown',               layer: 'MIDDLE' },

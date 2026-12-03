@@ -6,6 +6,7 @@
 import type { TileData, EnemyInstance } from './types.ts'
 import { mulberry32, seededRandInt, tileKey, rollEnemyInitialCarriedGold } from './utils.ts'
 import { EnemyRegistry } from '../registry/registries.ts'
+import { scaledEnemyStats } from './enemyScaling.ts'
 
 /** Canonical dungeon room ID derived from the entrance tile's world coordinates. */
 export function dungeonRoomId(tx: number, ty: number, floor: number): string {
@@ -20,6 +21,13 @@ export function parseDungeonRoomId(roomId: string): { tx: number; ty: number; fl
     ty: parseInt(m[2], 10),
     floor: parseInt(m[3], 10),
   }
+}
+
+export const FINAL_BOSS_ID = 'enemy_0499_0499_final_boss'
+
+export function isFinalDungeonRoom(roomId: string): boolean {
+  const dungeon = parseDungeonRoomId(roomId)
+  return dungeon !== null && dungeon.tx === 499 && dungeon.ty === 499
 }
 
 export interface DungeonFloor {
@@ -39,6 +47,108 @@ export function generateDungeon(
     floors.push(generateFloor(tx, ty, seed, f, floorCount))
   }
   return floors
+}
+
+/**
+ * Prepare the final dungeon without persisting it. The selected baseline seed
+ * is returned so its normal-dungeon population can be reproduced exactly.
+ */
+export function generateFinalDungeon(seed: number, floorCount = 2): {
+  baselineSeed: number
+  floors: DungeonFloor[]
+} {
+  if (!Number.isInteger(floorCount) || floorCount < 1) throw new Error('Final dungeon must have at least one floor')
+  const tx = 499
+  const ty = 499
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const baselineSeed = seed + attempt
+    const floors = generateDungeon(tx, ty, baselineSeed, floorCount)
+    if (floors.some(floor => !floor.enemies.some(enemy => enemy.templateId !== 'dungeon_boss_strong'))) continue
+
+    const maxNonBossHp = Math.max(...EnemyRegistry.getAll()
+      .filter(def => def.id !== 'final_red_dragon')
+      .map(def => scaledEnemyStats(def, tx, ty).hp * 5))
+    if (!Number.isFinite(maxNonBossHp) || maxNonBossHp <= 0) {
+      throw new Error('Cannot calculate final boss HP without enemy templates')
+    }
+
+    let hasCapacity = true
+    for (const floor of floors) {
+      const baseline = floor.enemies.filter(enemy => enemy.templateId !== 'dungeon_boss_strong')
+      const blocked = new Set<string>()
+      let up: string | null = null
+      let down: string | null = null
+      for (const [key, tile] of floor.tiles) {
+        if (tile.g !== 'dungeon_stairs_up' && tile.g !== 'dungeon_stairs_down') continue
+        if (tile.g === 'dungeon_stairs_up') up = key
+        else down = key
+        const [x, y] = key.split('_').map(Number)
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) blocked.add(tileKey(x + dx, y + dy))
+      }
+      if (!up || (floor !== floors[floors.length - 1] && !down)) {
+        hasCapacity = false
+        break
+      }
+      const reachable = new Set([up])
+      const queue = [up]
+      for (let i = 0; i < queue.length; i++) {
+        const [x, y] = queue[i].split('_').map(Number)
+        for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+          const key = tileKey(x + dx, y + dy)
+          const tile = floor.tiles.get(key)
+          if (!tile || tile.m?.length || reachable.has(key)) continue
+          reachable.add(key)
+          queue.push(key)
+        }
+      }
+      if (down && !reachable.has(down)) {
+        hasCapacity = false
+        break
+      }
+      const positions = [...floor.tiles.entries()]
+        .filter(([key, tile]) => tile.g === 'dungeon_floor' && !tile.m?.length && !blocked.has(key) && reachable.has(key))
+        .map(([key]) => {
+          const [x, y] = key.split('_').map(Number)
+          return { x, y }
+        })
+      const isLastFloor = floor === floors[floors.length - 1]
+      if (positions.length < baseline.length * 3 + (isLastFloor ? 1 : 0)) {
+        hasCapacity = false
+        break
+      }
+      const rand = mulberry32(baselineSeed ^ (floors.indexOf(floor) + 1) ^ 0x4f1a1)
+      for (let i = positions.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1))
+        ;[positions[i], positions[j]] = [positions[j], positions[i]]
+      }
+      const expanded: EnemyInstance[] = []
+      for (const original of baseline) {
+        for (let copy = 0; copy < 3; copy++) {
+          const pos = positions.pop()!
+          expanded.push({
+            ...original,
+            id: `${original.id}_final_${copy}`,
+            x: pos.x, y: pos.y, spawnX: pos.x, spawnY: pos.y,
+            hp: original.maxHp * 5, maxHp: original.maxHp * 5, power: original.power * 5,
+            memory: { ...original.memory },
+          })
+        }
+      }
+      if (isLastFloor) {
+        const pos = positions.pop()!
+        const boss = makeEnemy(FINAL_BOSS_ID, 'final_red_dragon', floor.room, pos.x, pos.y, tx, ty, rand)
+        boss.hp = maxNonBossHp * 1000
+        boss.maxHp = boss.hp
+        // Level 100 with 5 endurance while leveling, then 100 endurance and
+        // full shadow armor: 1189 HP and 125 defense. 120 damage kills in 10 hits.
+        boss.power = 245
+        expanded.push(boss)
+      }
+      floor.enemies = expanded
+    }
+    if (hasCapacity) return { baselineSeed, floors }
+  }
+  throw new Error('Could not generate final dungeon with sufficient enemy spawn capacity')
 }
 
 function generateFloor(
@@ -165,7 +275,7 @@ function generateFloor(
       const ex = r.x + Math.floor(r.w / 2)
       const ey = r.y + Math.floor(r.h / 2)
       if (!protectedTiles.has(tileKey(ex, ey))) {
-        enemies.push(makeEnemy(`enemy_${String(tx).padStart(4,'0')}_${String(ty).padStart(4,'0')}_f${floorIndex}_boss`, 'dungeon_boss_strong', 'dungeon_boss', 'strong', room, ex, ey, 300, 50))
+        enemies.push(makeEnemy(`enemy_${String(tx).padStart(4,'0')}_${String(ty).padStart(4,'0')}_f${floorIndex}_boss`, 'dungeon_boss_strong', room, ex, ey, tx, ty, rand))
       }
       const altarKey = tileKey(ex - 1, ey)
       if (!protectedTiles.has(altarKey)) tiles.set(altarKey, { g: 'dungeon_floor', m: ['dungeon_altar'] })
@@ -176,8 +286,7 @@ function generateFloor(
         const templateId = floorIndex === 1
           ? pickFloor1Enemy(rand)
           : pickFloor2Enemy(rand)
-        const [base, variant = 'standard'] = templateId.split('_') as [string, string | undefined]
-        enemies.push(makeEnemy(`enemy_${String(tx).padStart(4,'0')}_${String(ty).padStart(4,'0')}_f${floorIndex}_${ex}_${ey}`, templateId, base, variant, room, ex, ey, 60 * floorIndex, 15 * floorIndex))
+        enemies.push(makeEnemy(`enemy_${String(tx).padStart(4,'0')}_${String(ty).padStart(4,'0')}_f${floorIndex}_${ex}_${ey}`, templateId, room, ex, ey, tx, ty, rand))
       }
     }
   }
@@ -208,31 +317,26 @@ function pickFloor2Enemy(rand: () => number): string {
 function makeEnemy(
   id: string,
   templateId: string,
-  baseType: string,
-  variant: string,
   room: string,
   x: number,
   y: number,
-  hp: number,
-  power: number,
+  tx: number,
+  ty: number,
+  rand: () => number,
 ): EnemyInstance {
-  let behaviorId = 'patrol_only'
-  let carriedGold = 0
-  try {
-    const def = EnemyRegistry.get(templateId)
-    behaviorId = def.behaviorScript
-    carriedGold = rollEnemyInitialCarriedGold(def.lootTable)
-  } catch { /* fallback */ }
+  const def = EnemyRegistry.get(templateId)
+  const { level, hp, power } = scaledEnemyStats(def, tx, ty)
+  const carriedGold = rollEnemyInitialCarriedGold(def.lootTable, rand)
 
   return {
-    id, templateId, baseType, variant,
-    hp, maxHp: hp, mp: 0, maxMp: 0, power,
+    id, templateId, baseType: def.baseType, variant: def.variant, level,
+    hp, maxHp: hp, mp: def.baseMp, maxMp: def.baseMp, power,
     room, x, y,
     spawnRoom: room, spawnX: x, spawnY: y,
     state: 'idle',
     executingPlayerId: null,
     lastLogicAt: 0,
-    behaviorId,
+    behaviorId: def.behaviorScript,
     memory: {},
     carriedGold,
   }

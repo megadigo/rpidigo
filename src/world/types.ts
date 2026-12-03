@@ -59,6 +59,7 @@ export interface EnemyInstance {
   templateId: string
   baseType: string
   variant: string
+  level?: number
   hp: number
   maxHp: number
   mp: number
@@ -153,6 +154,8 @@ export interface PlayerInstance {
   level: number
   xp: number
   hp: number
+  lastEnemyDamageAt?: number
+  lastEnemyDamageTemplateId?: string
   maxHp: number
   mp: number
   maxMp: number
@@ -173,6 +176,7 @@ export interface PlayerInstance {
   returnY?: number
   homeTravelReturn?: { room: string; x: number; y: number; returnX: number; returnY: number } | null
   house: { room: string; x: number; y: number }
+  houseMessage?: string
   /** Location of this player's death-drop loot chest, if not yet retrieved. Drives the on-screen direction arrow. */
   lastDeathLoot?: { room: string; x: number; y: number } | null
   online: boolean

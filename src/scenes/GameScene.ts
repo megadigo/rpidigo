@@ -11,7 +11,8 @@
  * Step 11: I key opens InventoryScene (equipment + bag) as an additive overlay.
  */
 import Phaser from 'phaser'
-import { ref, onValue, update, runTransaction, get, onDisconnect } from 'firebase/database'
+import { ref, onValue, update, runTransaction, get, onDisconnect, query, orderByChild, equalTo } from 'firebase/database'
+import { isNearFinalDungeon } from '../world/spawnExclusion.ts'
 import { db } from '../firebase.ts'
 import { TilemapRenderer, TILE_SIZE, isTileRoomExit, isTileImpassable, getTileEntryType } from '../renderer/TilemapRenderer.ts'
 import type { Direction } from '../renderer/SpriteAnim.ts'
@@ -20,8 +21,11 @@ import { PlayerController } from '../player/PlayerController.ts'
 import { enterRoom, exitRoom, findTileInRoom, findAllTilesInRoom, getTile, setTile, getActiveRoom, getWorldZone, ensureRadius, tileToChunk, overworldTilePath } from '../world/ChunkManager.ts'
 import { getWorldConfig } from '../world/WorldBootstrap.ts'
 import { setRoomLocked } from '../world/RoomState.ts'
-import { HOUSE_ROOM_SIZE, houseRoomId } from '../world/HouseGen.ts'
-import { CELLAR_ROOM_SIZE } from '../world/CellarGen.ts'
+import { HOUSE_ROOM_SIZE, houseRoomId, parseHouseRoomId } from '../world/HouseGen.ts'
+import { CELLAR_ROOM_SIZE, parseCellarRoomId } from '../world/CellarGen.ts'
+import { FINAL_BOSS_ID, isFinalDungeonRoom, parseDungeonRoomId } from '../world/DungeonGen.ts'
+import { scaledEnemyStats } from '../world/enemyScaling.ts'
+import { damageFinalEnemy, watchWorldEnding } from '../world/finalCombat.ts'
 import { getLocalPlayer, setLocalPlayer } from '../player/Auth.ts'
 import { remotePlayerTiles, remoteEnemyTiles, isPassable } from '../world/CollisionMap.ts'
 import { xpForLevel, tileKey } from '../world/utils.ts'
@@ -121,11 +125,22 @@ export class GameScene extends Phaser.Scene {
   private _enemyUnsub: (() => void) | null = null
   /** Unsubscribe function for the current Firebase NPC listener. */
   private _npcUnsub: (() => void) | null = null
+  private _finalBossUnsub: (() => void) | null = null
+  private _ending: HTMLElement | null = null
 
   /** Entity AI runner (Step 9). */
   private readonly _scriptExecutor = new ScriptExecutor()
   private readonly _onDecorationTileChanged = (x: number, y: number): void => {
     this.tilemapRenderer.invalidateTile(x, y)
+  }
+  private readonly _onRemoteEnemyDamage = (damage: number, templateId?: string): void => {
+    this._lastDamageAt = performance.now()
+    this.playerController.flashDamageTint()
+    this._showFloatText(Math.floor(this.playerController.px / TILE_SIZE), Math.floor(this.playerController.py / TILE_SIZE), `-${damage}`, '#ff8888')
+    if (templateId) {
+      try { this._lastKillerName = EnemyRegistry.get(templateId).displayName }
+      catch { this._lastKillerName = templateId.replace(/_/g, ' ') }
+    }
   }
 
   /** True while a dungeon boss is aggroed — blocks exits from the room. */
@@ -195,6 +210,7 @@ export class GameScene extends Phaser.Scene {
 
     // Launch HUD as additive scene
     this.scene.launch('HudScene')
+    this.game.events.on('remoteEnemyDamage', this._onRemoteEnemyDamage)
 
     // Zoom controls (scroll wheel)
     this.input.on('wheel', (_p: unknown, _go: unknown, _dx: number, dy: number) => {
@@ -413,6 +429,9 @@ export class GameScene extends Phaser.Scene {
       if (this._presenceUnsub) { this._presenceUnsub(); this._presenceUnsub = null }
       if (this._enemyUnsub)    { this._enemyUnsub();    this._enemyUnsub    = null }
       if (this._npcUnsub)      { this._npcUnsub();      this._npcUnsub      = null }
+      if (this._finalBossUnsub) { this._finalBossUnsub(); this._finalBossUnsub = null }
+      this._ending?.remove()
+      this._ending = null
       this._scriptExecutor.destroy()
       this._musicDirector?.destroy()
       this._musicDirector = null
@@ -426,7 +445,12 @@ export class GameScene extends Phaser.Scene {
       this.game.events.off('openQuests')
       this.game.events.off('travelHome')
       this.game.events.off('questLevelUp')
+      this.game.events.off('remoteEnemyDamage', this._onRemoteEnemyDamage)
       this._flushDistanceTraveled()
+    })
+    this._finalBossUnsub = watchWorldEnding(() => this._showEnding(), error => {
+      console.error('[GameScene] Unable to observe final boss', error)
+      this.events.emit('hint', 'Unable to load final boss state.')
     })
   }
 
@@ -505,7 +529,10 @@ export class GameScene extends Phaser.Scene {
     }
 
     this._scriptExecutor.tick(tx, ty, this._buildNearbyPlayers(), (attackerId, targetPlayerId, damage, killerTemplateId) => {
-      if (targetPlayerId === getLocalPlayer().id) {
+      const room = getLocalPlayer().room
+      if (isFinalDungeonRoom(room)) {
+        void this._damageFinalPlayer(targetPlayerId, damage, room, killerTemplateId)
+      } else if (targetPlayerId === getLocalPlayer().id) {
         this._applyEnemyDamage(attackerId, damage, killerTemplateId)
       }
     })
@@ -664,6 +691,27 @@ export class GameScene extends Phaser.Scene {
       catch { this._lastKillerName = killerTemplateId.replace(/_/g, ' ') }
     }
     if (newHp <= 0) this._triggerDeath()
+  }
+
+  private async _damageFinalPlayer(id: string, rawDamage: number, room: string, templateId: string): Promise<void> {
+      try {
+        const playerRef = ref(db, `players/${id}`)
+        await get(playerRef)
+        const now = Date.now()
+        await runTransaction(playerRef, (current: import('../world/types.ts').PlayerInstance | null) => {
+          if (!current || current.room !== room || current.hp <= 0
+              || now - (current.lastEnemyDamageAt ?? 0) < GameScene._INVINCIBILITY_MS) return undefined
+          return {
+            ...current,
+            hp: Math.max(0, current.hp - Math.max(1, rawDamage - current.totalDefense)),
+            lastEnemyDamageAt: now,
+            lastEnemyDamageTemplateId: templateId,
+          }
+        }, { applyLocally: false })
+      } catch (error) {
+        console.error('[GameScene] Unable to apply remote enemy attack', error)
+        this.events.emit('hint', 'Enemy attack could not be saved.')
+      }
   }
 
   /**
@@ -1408,11 +1456,23 @@ export class GameScene extends Phaser.Scene {
     this._musicDirector?.requestPlaylist('world_ambient', true)
   }
 
-  /**
-   * Subscribe to /presence/{room}/players, /presence/{room}/enemies, and
-   * /presence/{room}/npcs. Renders sprites for all entities; tweens player
-   * positions. Tears down previous listeners before attaching new ones.
-   */
+  private _showEnding(): void {
+    if (this._ending) return
+    this.playerController.freeze()
+    this._scriptExecutor.destroy()
+    this._musicDirector?.destroy()
+    this._musicDirector = null
+    const ending = document.createElement('div')
+    ending.setAttribute('role', 'status')
+    ending.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:#000;color:#fff;font:clamp(2rem,8vw,6rem) monospace'
+    ending.textContent = 'The End'
+    document.body.appendChild(ending)
+    this._ending = ending
+    this.scene.pause('HudScene')
+    this.scene.pause()
+  }
+
+  /** Subscribe to room presence and render remote entities. */
   private _subscribePresence(room: string): void {
     // Tear down previous listeners and clear all remote sprites
     if (this._presenceUnsub) { this._presenceUnsub(); this._presenceUnsub = null }
@@ -1508,7 +1568,9 @@ export class GameScene extends Phaser.Scene {
     })
 
     // ── Enemy sprites ──────────────────────────────────────────────────────
-    const enemyRef = ref(db, `presence/${room}/enemies`)
+    const enemyRef = isFinalDungeonRoom(room)
+      ? query(ref(db, 'entities/enemies'), orderByChild('room'), equalTo(room))
+      : ref(db, `presence/${room}/enemies`)
     this._enemyUnsub = onValue(enemyRef, (snap) => {
       const data = snap.val() as Record<string, EnemyPresenceEntry> | null
       const incoming = new Set<string>()
@@ -1518,6 +1580,7 @@ export class GameScene extends Phaser.Scene {
 
       if (data) {
         for (const [id, entry] of Object.entries(data)) {
+          if (isFinalDungeonRoom(room) && entry.hp <= 0) continue
           incoming.add(id)
           const px = entry.x * TILE_SIZE + TILE_SIZE / 2
           const py = entry.y * TILE_SIZE + TILE_SIZE / 2
@@ -1597,7 +1660,7 @@ export class GameScene extends Phaser.Scene {
       // unseal when it dies (removed from presence) or returns to idle.
       const inDungeon = getActiveRoom()?.startsWith('dungeon_') ?? false
       const newLocked = inDungeon && [...this._enemyData.values()].some(
-        e => e.templateId === 'dungeon_boss_strong' && e.state !== 'idle',
+        e => (e.templateId === 'dungeon_boss_strong' || e.templateId === 'final_red_dragon') && e.state !== 'idle',
       )
       if (newLocked !== this._roomLocked) {
         this._roomLocked = newLocked
@@ -1970,6 +2033,11 @@ export class GameScene extends Phaser.Scene {
   /** Spawn 3–5 aggressive skeletons on passable tiles around (tombX, tombY). */
   private _spawnSkeletonHorde(tombX: number, tombY: number, room: string): void {
     const def = EnemyRegistry.get('skeleton_weak')
+    const origin = room === '0'
+      ? { tx: tombX, ty: tombY }
+      : parseDungeonRoomId(room) ?? parseCellarRoomId(room) ?? parseHouseRoomId(room)
+    if (!origin) throw new Error(`Cannot determine overworld origin for enemy spawn in ${room}`)
+    const { level, hp, power } = scaledEnemyStats(def, origin.tx, origin.ty)
     const count = 3 + Math.floor(Math.random() * 3) // 3–5
 
     // Collect passable tiles within a 2-tile radius
@@ -1978,7 +2046,7 @@ export class GameScene extends Phaser.Scene {
       for (let dx = -2; dx <= 2; dx++) {
         if (dx === 0 && dy === 0) continue
         const sx = tombX + dx, sy = tombY + dy
-        if (isPassable(sx, sy)) candidates.push({ x: sx, y: sy })
+        if ((room !== '0' || !isNearFinalDungeon(sx, sy)) && isPassable(sx, sy)) candidates.push({ x: sx, y: sy })
       }
     }
 
@@ -1993,7 +2061,7 @@ export class GameScene extends Phaser.Scene {
       spawnedIds.add(id)
       const enemy: import('../world/types.ts').EnemyInstance = {
         id, templateId: 'skeleton_weak', baseType: 'skeleton', variant: 'weak',
-        hp: def.baseHp, maxHp: def.baseHp, mp: 0, maxMp: 0, power: def.basePower,
+        level, hp, maxHp: hp, mp: def.baseMp, maxMp: def.baseMp, power,
         room, x, y, spawnRoom: room, spawnX: x, spawnY: y,
         state: 'charging',
         executingPlayerId: null, lastLogicAt: 0,
@@ -2003,7 +2071,7 @@ export class GameScene extends Phaser.Scene {
       }
       fbUpdate[`entities/enemies/${id}`] = enemy
       fbUpdate[`presence/${room}/enemies/${id}`] = {
-        x, y, templateId: 'skeleton_weak', state: 'charging', hp: def.baseHp,
+        x, y, templateId: 'skeleton_weak', state: 'charging', hp,
       }
     }
 
@@ -2213,6 +2281,19 @@ export class GameScene extends Phaser.Scene {
     const tile = getTile(cx, cy)
     if (!tile) return false
     const layers = [tile.g, ...(tile.m ?? [])]
+    if (layers.includes('home_plaque')) {
+      const data: DialogSceneData = {
+        templateId: 'plaque', npcX: cx, npcY: cy,
+        plaqueTitle: 'House plaque', housePlaqueRoom: houseRoomId(cx - 1, cy),
+      }
+      this.playerController.freeze()
+      this.scene.launch('DialogScene', data)
+      this.scene.get('DialogScene').events.once(
+        Phaser.Scenes.Events.SHUTDOWN,
+        () => this.playerController.unfreeze(),
+      )
+      return true
+    }
     const isSign  = layers.includes('street_sign')
     const isBoard = layers.includes('quest_board')
     if (!isSign && !isBoard) return false
@@ -2545,6 +2626,10 @@ export class GameScene extends Phaser.Scene {
     }
 
     const { damage, crit } = rollAttackDamage(player)
+    if (isFinalDungeonRoom(player.room)) {
+      await this._damageFinalEnemy(player.room, targetId, targetEntry, damage, crit ? '#ffaa33' : '#ff3333')
+      return
+    }
     const currentHp = this._localEnemyHp.has(targetId)
       ? this._localEnemyHp.get(targetId)!
       : targetEntry.hp
@@ -2574,6 +2659,26 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private async _damageFinalEnemy(
+    room: string, id: string, entry: EnemyPresenceEntry, damage: number, color: string,
+  ): Promise<void> {
+    try {
+      const result = await damageFinalEnemy(id, damage)
+      if (!result) return
+      this._showFloatText(entry.x, entry.y, `${result.hp}`, color)
+      if (result.killed) {
+        if (id === FINAL_BOSS_ID) {
+          await update(ref(db), { [`presence/${room}/enemies/${id}`]: null })
+        } else {
+          await this._resolveEnemyKill(id, entry, room)
+        }
+      }
+    } catch (error) {
+      console.error('[GameScene] Unable to apply final dungeon damage', error)
+      this.events.emit('hint', 'Attack could not be saved. Try again.')
+    }
+  }
+
   /**
    * Resolve a projectile hit: apply damage + elemental effects, then kill or wound.
    * Fire DOT schedules delayed hits; water writes slowEndAt; earth is baked into
@@ -2597,6 +2702,25 @@ export class GameScene extends Phaser.Scene {
         : element === 'earth' ? 0x88cc44 : element === 'air' ? 0xccffff : 0xff4444
       enemyRec.sprite.setTint(tint)
       this.time.delayedCall(150, () => { if (enemyRec.sprite.active) enemyRec.sprite.clearTint() })
+    }
+
+    if (isFinalDungeonRoom(room)) {
+      await this._damageFinalEnemy(room, enemyId, targetEntry, damage, crit ? '#ffaa33' : '#ff3333')
+      if (element === 'fire' && statusEffect?.type === 'burn') {
+        const dotDmg = Math.max(1, Math.round(damage * statusEffect.value))
+        for (const delay of [1000, 2000]) {
+          this.time.delayedCall(delay, () => {
+            if (getLocalPlayer().room === room) void this._damageFinalEnemy(room, enemyId, targetEntry, dotDmg, '#ff8800')
+          })
+        }
+      }
+      if (element === 'water' && statusEffect?.type === 'slow') {
+        await update(ref(db), {
+          [`presence/${room}/enemies/${enemyId}/slowEndAt`]: Date.now() + statusEffect.durationMs,
+          [`entities/enemies/${enemyId}/slowEndAt`]: Date.now() + statusEffect.durationMs,
+        })
+      }
+      return
     }
 
     const currentHp = this._localEnemyHp.has(enemyId)
@@ -2662,9 +2786,10 @@ export class GameScene extends Phaser.Scene {
   private async _resolveEnemyKill(
     targetId: string,
     targetEntry: EnemyPresenceEntry,
+    roomOverride?: string,
   ): Promise<void> {
     const player = getLocalPlayer()
-    const room   = player.room
+    const room   = roomOverride ?? player.room
 
     let template: import('../registry/types.ts').EnemyDefinition | null = null
     try { template = EnemyRegistry.get(targetEntry.templateId) } catch { /* unknown */ }
@@ -2784,7 +2909,7 @@ export class GameScene extends Phaser.Scene {
 
     await update(ref(db), {
       [`presence/${room}/enemies/${targetId}`]:  null,
-      [`entities/enemies/${targetId}`]:          null,
+      ...(!isFinalDungeonRoom(room) && { [`entities/enemies/${targetId}`]: null }),
       [`players/${player.id}/xp`]:               player.xp,
       [`players/${player.id}/gold`]:             player.gold,
       [`players/${player.id}/inventory`]:        newInventory,

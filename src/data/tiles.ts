@@ -94,6 +94,8 @@ export const tiles: TileDefinition[] = [
   { id: 'cobblestone',  passable: true,  speedMod: 1.1, destructible: false, spriteFrame: 'World/Ground/Cobblestone.png' },
   { id: 'house_hut',    passable: false, speedMod: 0,   destructible: false, spriteFrame: 'World/Buildings/Huts.png' },
   { id: 'house_cabin',  passable: false, speedMod: 0,   destructible: false, spriteFrame: 'World/Buildings/Houses.png' },
+  { id: 'player_house', passable: false, speedMod: 0,   destructible: false, spriteFrame: 'World/Buildings/PlayerHouse.png' },
+  { id: 'home_plaque',  passable: true,  speedMod: 1.0, destructible: false, spriteFrame: 'World/Buildings/StreetSign.png' },
   { id: 'barracks',     passable: false, speedMod: 0,   destructible: false, spriteFrame: 'World/Buildings/Barracks.png' },
   { id: 'chapel',       passable: false, speedMod: 0,   destructible: false, spriteFrame: 'World/Buildings/Chapels.png' },
   { id: 'tavern',       passable: false, speedMod: 0,   destructible: false, spriteFrame: 'World/Buildings/Taverns.png' },
@@ -114,6 +116,7 @@ export const tiles: TileDefinition[] = [
 
   // ── Dungeon ───────────────────────────────────────────────────────────────
   { id: 'dungeon_entrance',    passable: true,  speedMod: 1.0, destructible: false, spriteFrame: 'World/Buildings/DungeonEntrance.png' },
+  { id: 'final_dungeon_entrance', passable: true, speedMod: 1.0, destructible: false, spriteFrame: 'World/Buildings/DungeonFinalBoss.png' },
   { id: 'dungeon_floor',       passable: true,  speedMod: 1.0, destructible: false, spriteFrame: 'Dungeon/DungeonFloor.png' },
   { id: 'dungeon_wall',        passable: false, speedMod: 0,   destructible: false, spriteFrame: 'Dungeon/DungeonWall.png' },
   { id: 'dungeon_stairs_down', passable: true,  speedMod: 1.0, destructible: false, spriteFrame: 'Dungeon/StairDown.png' },

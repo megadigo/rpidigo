@@ -131,6 +131,7 @@ export interface DialogSceneData {
   plaqueTitle?: string
   /** Override dialog lines (used for plaque/sign interactions). */
   plaqueLines?: string[]
+  housePlaqueRoom?: string
 }
 
 // ─── Scene ────────────────────────────────────────────────────────────────────
@@ -140,6 +141,7 @@ export class DialogScene extends Phaser.Scene {
   private _profile!: NpcProfile
   private _overlay: HTMLDivElement | null = null
   private _style: HTMLStyleElement | null = null
+  private _housePlaqueOwner: string | null = null
 
   constructor() {
     super({ key: 'DialogScene' })
@@ -147,6 +149,7 @@ export class DialogScene extends Phaser.Scene {
 
   init(data: DialogSceneData): void {
     this._sceneData = data
+    this._housePlaqueOwner = null
     if (data.plaqueTitle !== undefined) {
       this._profile = {
         displayName: data.plaqueTitle,
@@ -181,7 +184,25 @@ export class DialogScene extends Phaser.Scene {
     let bodyText: string
     let subText: string | null = null
 
-    if (role === 'plaque') {
+    if (this._sceneData.housePlaqueRoom) {
+      try {
+        const ownerSnap = await get(ref(db, `houseOwners/${this._sceneData.housePlaqueRoom}`))
+        const ownerId = ownerSnap.val()
+        if (typeof ownerId !== 'string' || !ownerId) throw new Error('House owner not found')
+        const ownerSnapData = await get(ref(db, `players/${ownerId}`))
+        const owner: unknown = ownerSnapData.val()
+        if (!owner || typeof owner !== 'object' || !('name' in owner) || typeof owner.name !== 'string') {
+          throw new Error('House owner record not found')
+        }
+        this._housePlaqueOwner = ownerId
+        this._profile.displayName = `${owner.name}'s house`
+        bodyText = 'houseMessage' in owner && typeof owner.houseMessage === 'string'
+          ? owner.houseMessage : ''
+      } catch (error) {
+        console.error('[DialogScene] Failed to load house plaque:', error)
+        bodyText = 'Unable to load this house plaque. Please try again.'
+      }
+    } else if (role === 'plaque') {
       bodyText = this._profile.lines.join('\n')
     } else if (role === 'heal') {
       bodyText = this._pickLine()
@@ -394,6 +415,8 @@ export class DialogScene extends Phaser.Scene {
       }
       .dlg-btn:hover { border-color: #aaa; color: #fff; }
       .dlg-btn.primary { border-color: #888; color: #fff; }
+      #house-message { width: 100%; box-sizing: border-box; background: #222; color: #eee; font: inherit; }
+      #house-status { color: #ffcc88; font-size: 11px; }
     `
     document.head.appendChild(this._style)
 
@@ -403,6 +426,13 @@ export class DialogScene extends Phaser.Scene {
       : ''
     const shopBtn    = isMerchant
       ? `<button class="dlg-btn primary" id="dlg-shop">Shop</button>`
+      : ''
+    const editableHouse = this._housePlaqueOwner === getLocalPlayer().id
+    const houseEditor = editableHouse
+      ? `<label for="house-message">Your plaque message (max 120 characters)</label>
+         <textarea id="house-message" maxlength="120" rows="3"></textarea>
+         <div id="house-status" role="status"></div>
+         <button class="dlg-btn" id="house-save">Save message</button>`
       : ''
 
     this._overlay = document.createElement('div')
@@ -415,6 +445,7 @@ export class DialogScene extends Phaser.Scene {
         </div>
         <div id="dialog-body">${this._esc(bodyText)}</div>
         ${subHtml}
+        ${houseEditor}
         <div id="dialog-buttons">
           ${shopBtn}
           <button class="dlg-btn primary" id="dlg-close">${isMerchant ? 'Maybe later' : 'Close'}</button>
@@ -422,6 +453,12 @@ export class DialogScene extends Phaser.Scene {
       </div>
     `
     document.body.appendChild(this._overlay)
+    if (editableHouse) {
+      const input = this._overlay.querySelector<HTMLTextAreaElement>('#house-message')!
+      input.value = bodyText
+      input.addEventListener('keydown', event => event.stopPropagation())
+      this._overlay.querySelector('#house-save')?.addEventListener('click', () => void this._saveHouseMessage(input))
+    }
 
     // Draw NPC portrait at frame 0 (16×16 → 32×32 scaled)
     const canvas = this._overlay.querySelector('#dialog-portrait') as HTMLCanvasElement
@@ -439,6 +476,32 @@ export class DialogScene extends Phaser.Scene {
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
+
+  private async _saveHouseMessage(input: HTMLTextAreaElement): Promise<void> {
+    const player = getLocalPlayer()
+    const status = this._overlay?.querySelector<HTMLElement>('#house-status')
+    const save = this._overlay?.querySelector<HTMLButtonElement>('#house-save')
+    if (!status || !save) return
+    if (this._housePlaqueOwner !== player.id || input.value.length > 120) {
+      status.textContent = 'Only the owner can save a message of at most 120 characters.'
+      return
+    }
+    save.disabled = true
+    try {
+      const message = input.value.trim()
+      await update(ref(db), { [`players/${player.id}/houseMessage`]: message })
+      player.houseMessage = message
+      setLocalPlayer(player)
+      const body = this._overlay?.querySelector<HTMLElement>('#dialog-body')
+      if (body) body.textContent = message
+      status.textContent = 'Message saved.'
+    } catch (error) {
+      console.error('[DialogScene] Failed to save house plaque:', error)
+      status.textContent = 'Could not save your message. Please try again.'
+    } finally {
+      save.disabled = false
+    }
+  }
 
   /** Pick a random line from the profile, avoiding the same one twice in a row. */
   private _pickLine(): string {

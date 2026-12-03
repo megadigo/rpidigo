@@ -3,7 +3,7 @@
  * Writes new chunks to Firebase; reads existing chunks from Firebase.
  */
 import { db } from '../firebase.ts'
-import { ref, get, update } from 'firebase/database'
+import { ref, get, update, runTransaction } from 'firebase/database'
 import type { ChunkData, TileData, EnemyInstance, PoiLayout } from './types.ts'
 import { generateChunk, CHUNK_SIZE, buildNoise, type NoiseConfig } from './ChunkGen.ts'
 import type { RoadNetwork } from './RoadNetwork.ts'
@@ -11,6 +11,7 @@ import type { generateHouseRoom } from './HouseGen.ts'
 import type { generateCellarRoom } from './CellarGen.ts'
 import { tileKey, chunkKey } from './utils.ts'
 import { TileRegistry } from '../registry/registries.ts'
+import { generateFinalDungeon, isFinalDungeonRoom } from './DungeonGen.ts'
 
 /** In-memory tile cache — key `tileKey(x,y)` for overworld. */
 const tileCache = new Map<string, TileData>()
@@ -34,12 +35,14 @@ let _seed = 0
 let _pois: PoiLayout = { villages: [], dungeons: [] }
 let _roads: RoadNetwork = { tileSet: new Set(), paths: [] }
 let _noise: NoiseConfig | null = null
+let _finalDungeonReady: Promise<void> | null = null
 
 export function initChunkManager(seed: number, pois: PoiLayout, roads: RoadNetwork): void {
   _seed = seed
   _pois = pois
   _roads = roads
   _noise = buildNoise(seed)
+  _finalDungeonReady = null
 }
 
 export function getTile(x: number, y: number): TileData | undefined {
@@ -147,12 +150,39 @@ export function getWorldZone(x: number, y: number): string {
  * `_roomTileCache` and marks the room active so `getTile` reads from it.
  */
 export async function enterRoom(roomId: string): Promise<void> {
+  if (isFinalDungeonRoom(roomId)) await ensureFinalDungeon()
   _activeRoom = roomId
   _roomTileCache.clear()
   const snap = await get(ref(db, `map/${roomId}`))
   if (!snap.exists()) {
     console.warn(`[ChunkManager] Room "${roomId}" not found in Firebase`)
     return
+  }
+
+  async function ensureFinalDungeon(): Promise<void> {
+    if (_finalDungeonReady) return _finalDungeonReady
+    const ready = initializeFinalDungeon()
+    _finalDungeonReady = ready
+    try {
+      await ready
+    } catch (error) {
+      _finalDungeonReady = null
+      throw error
+    }
+  }
+
+  async function initializeFinalDungeon(): Promise<void> {
+    const { floors } = generateFinalDungeon(_seed)
+    for (const floor of floors) {
+      const tileData = Object.fromEntries(floor.tiles)
+      await get(ref(db, `map/${floor.room}`))
+      await runTransaction(ref(db, `map/${floor.room}`), current => current === null ? tileData : undefined, { applyLocally: false })
+      await Promise.all(floor.enemies.map(async enemy => {
+        const enemyRef = ref(db, `entities/enemies/${enemy.id}`)
+        await get(enemyRef)
+        await runTransaction(enemyRef, current => current === null ? enemy : undefined, { applyLocally: false })
+      }))
+    }
   }
   const all = snap.val() as Record<string, TileData>
   for (const [k, t] of Object.entries(all)) _roomTileCache.set(k, _regenIfExpired(t, k, roomId))

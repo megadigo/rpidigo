@@ -330,4 +330,15 @@ export const enemies: EnemyDefinition[] = [
     behaviorScript: berserker, spriteFrame: 'dungeon_boss_strong.png', frameSize: 32,
     special: ['area', 'ignores_walls'],
   },
+  {
+    id: 'final_red_dragon', baseType: 'dungeon_boss', variant: 'final', displayName: 'Digon the Dragon',
+    baseHp: 400, basePower: 27, baseMp: 150, aggroRange: 12, speed: 'normal',
+    levelRange: [100, 100],
+    lootTable: [
+      { itemId: 'gold_coin', min: 100, max: 300, chance: 1 },
+      { itemId: 'iron_ore', min: 5, max: 10, chance: 1 },
+    ],
+    behaviorScript: berserker, spriteFrame: 'red_dragon.png', frameSize: 88,
+    special: ['area', 'ignores_walls'],
+  },
 ]

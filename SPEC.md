@@ -8,7 +8,7 @@ A browser-based multiplayer RPG with a persistent shared world, real-time Fireba
 
 ## Sprite rendering convention
 
-All sprite sheets are **16×16-pixel grids** of animation frames.
+Sprite sheets normally use **16×16-pixel grids** of animation frames. Enemy sheets may specify a different frame size; the supplied red dragon sheet uses 88×88 cells. The 32×32 final-dungeon entrance image is rendered whole.
 
 - **In Phaser** (tiles, entities, HUD): load each sheet with `frameWidth: 16, frameHeight: 16`.
 - Tiles always render frame 0.
@@ -19,6 +19,8 @@ All sprite sheets are **16×16-pixel grids** of animation frames.
 
 In login/portrait UI, always use frame 0. In-world animated entities use the full directional walk rows.
 
+The `final_red_dragon` template, named **Digon the Dragon**, uses the `Enemies/red_dragon.png` sheet, which has five columns and twelve 88×88-cell rows, ordered south, north, east, west. The first four rows contain the idle image followed by four walk frames; the next four contain attack frames 0, 2, 4, 6, 8. The final four preserve the attack-state image and attack frames 1, 3, 5, 7; these extra rows are not played by the current five-frame animation logic. Frames are centered without resizing.
+
 ---
 
 ## World
@@ -27,6 +29,7 @@ In login/portrait UI, always use frame 0. In-world animated entities use the ful
 - The world is a fixed **1000×1000 tile grid** (coordinates 0–999 on each axis).
 - The world is divided into named **zones** that determine terrain type, tiles, and enemy population.
 - Tiles outside the grid boundary are impassable void.
+- Reserve the central 2×2 tiles `(499..500, 499..500)` for a single final dungeon, with its entrance image centered at `(499.5, 499.5)` in tile space and its entry anchor at `(499, 499)`. A cleared three-tile surrounding area takes precedence over other generated features.
 
 ### Lazy chunk generation
 - The world is divided into **32×32-tile chunks** (chunk coordinates `(cx, cy)` where `cx = ⌊x/32⌋`, `cy = ⌊y/32⌋`). The full world fits in a 32×32 chunk grid.
@@ -47,7 +50,7 @@ In login/portrait UI, always use frame 0. In-world animated entities use the ful
 | **Village** | Structured settlement with a 5×5 central square; 3-tile-wide cobblestone arms; tavern, barracks, chapel, workshop, and houses along each arm; market stall, well, quest board, wheat fields. |
 | **Dungeon** | Underground multi-floor complex accessed via a surface entrance tile. |
 
-- The 1000×1000 world is divided into a **10×10 grid of 100-tile sectors**. Each sector contains exactly one village and one dungeon entrance, placed at a seeded-random offset within the sector.
+- The 1000×1000 world is divided into a **10×10 grid of 100-tile sectors**. Each sector contains exactly one village and one ordinary dungeon entrance, placed at a seeded-random offset within the sector; the central final dungeon is additional.
 - Rivers are traced as connected paths within each chunk following the local elevation gradient.
 - Road paths between all POIs are pre-computed from the seed. When a chunk containing a road segment is generated, single-tile `dirt_path` road tiles are stamped in, ensuring every explored POI is connected to every other explored POI by a walkable road.
 - No global connectivity repair pass is needed; connectivity is guaranteed by the deterministic road network stamped at chunk-generation time.
@@ -60,7 +63,7 @@ All sprites live under `public/assets/sprites/`. The directories are:
 |---|---|
 | `World/Ground/` | Terrain tiles — grass, water, sand, paths, etc. (16×16) |
 | `World/Nature/` | Natural world objects — trees, rocks, bushes, etc. (16×16) |
-| `World/Buildings/` | Structures visible in the overworld — buildings, dungeon entrance, props (16×16) |
+| `World/Buildings/` | Structures visible in the overworld — buildings, dungeon entrances and props (normally 16×16; final-dungeon entrance 32×32) |
 | `Player/` | Champion spritesheets (80×128) + login preview images |
 | `Enemies/` | Enemy spritesheets (80×128) |
 | `NPCs/` | NPC spritesheets (80×128) |
@@ -134,6 +137,7 @@ All sprite paths are relative to `public/assets/sprites/`.
 | `cobblestone` | `World/Ground/Cobblestone.png` | Path / square |
 | `house_hut` | `World/Buildings/Huts.png` | Small house — auto-enters on touch |
 | `house_cabin` | `World/Buildings/Houses.png` | Medium house — auto-enters on touch |
+| `player_house` | `World/Buildings/PlayerHouse.png` | New players' personal house; auto-enters on touch |
 | `barracks` | `World/Buildings/Barracks.png` | Guard barracks — auto-enters on touch |
 | `chapel` | `World/Buildings/Chapels.png` | Chapel / temple — auto-enters on touch |
 | `tavern` | `World/Buildings/Taverns.png` | Tavern — auto-enters on touch |
@@ -180,6 +184,13 @@ All sprite paths are relative to `public/assets/sprites/`.
 | Tile | Sprite |
 |---|---|
 | `dungeon_entrance` | `World/Buildings/DungeonEntrance.png` |
+| `final_dungeon_entrance` | `World/Buildings/DungeonFinalBoss.png` — 32×32 image, rendered whole and centered |
+
+The final dungeon uses existing dungeon navigation and has exactly three times the ordinary enemy population of a comparable normal dungeon. Its ordinary enemies have five times the corresponding scaled HP and attack power. The last floor contains one red dragon final boss with at least 1,000 times the maximum HP of any non-final-boss enemy, including final-dungeon enemies. Its attack is calibrated so approximately ten landed hits, after defense and without healing, kill the representative level-100 player below. The fight has no mandatory multiplayer gate; multiplayer balancing remains to be verified.
+
+The deterministic floor generator retries and reports the normal-dungeon baseline seed when necessary, triples its ordinary enemies and sets the dragon's HP against the maximum registered non-final template at level 100 with the ×5 multiplier. Its power of 245 targets a level-100 player with 1,189 HP (5 endurance throughout leveling), then 100 endurance and full shadow armor (125 defense): ten unhealed hits. Floors and enemy records initialize transactionally on entry, preserving existing damage and deaths. Final-dungeon damage uses enemy transactions; ordinary enemy death rewards go to the player landing the killing hit.
+
+The final dragon's persisted HP reaching zero ends the shared world: every player currently in the game and every subsequent login sees only **The End**. The boss gives no separate reward. This state is stored in the dragon's enemy record, not in `map`; resetting `map` alone does not clear a completed ending. Real Firebase multiplayer behavior and full encounter balance remain unverified.
 
 **Dungeon interior** — underground rooms.
 
@@ -245,7 +256,7 @@ Every enterable village building (house_hut, house_cabin, barracks, chapel, tave
 
 In generated room layouts, a dining table is placed together with its two chairs (`chair_left` to the west, `chair_right` to the east) as a single unit.
 
-Personal house registration supplies the world seed; the generator mixes it with house coordinates once to produce varied, deterministic interiors. Required furniture and the clear spawn/door walkway remain unchanged. Existing persisted interiors retain their layout and stored items; this fix changes only newly generated personal houses and introduces no map schema change.
+Personal house registration supplies the world seed; the generator mixes it with house coordinates once to produce varied, deterministic interiors. Required furniture and the clear spawn/door walkway remain unchanged. Existing persisted interiors retain their layout and stored items unless map data is reset.
 
 ### Craftable furniture and home decoration (Step 36)
 - Players can craft and place the table, left/right/up/down chair orientations, sofa, bed, books, cauldron, flower, kitchen counter, sink, pen and shelves using workbench recipes. Decorative furniture is inventory-backed and distinct from functional fixtures such as the workbench, personal storage chest and vendor stall.
@@ -318,8 +329,10 @@ The room ID `house_${tx.padStart(4,'0')}_${ty.padStart(4,'0')}` is derived deter
   - `distanceTravelledTiles`, `deaths`.
 
 ### Spawn and house
-- Registration chooses and loads one random overworld chunk, using chunk coordinates 2–28 on each axis, keeping the spawn well inside world boundaries. It does not retry random areas or use a fixed `(500, 500)` fallback. Select local positions in random order and create a 5×5 clear grass area even if terrain was originally water, rocks or trees. Natural middle-layer objects (World/Nature sprites) may be cleared even when marked non-destructible. Buildings, exits/stairs, top-layer cover, non-natural middle-layer objects and tiles with metadata are protected; a completely protected chunk returns an error instead of overwriting it. Use the shared padded tile/chunk key helpers for all lookups and writes. The wait status shows the current registration stage; success starts the gameplay loading screen, and failure restores the form with an error.
-- A **house tile** is placed within that safe zone, with the player's spawn two tiles south and a walkable tile between them. A chunk-level Firebase transaction creates the entire zone and house atomically, using the loaded snapshot for an initially empty local transaction cache and respecting concurrent authoritative changes. Update the local cache after success. The player does not choose or build the house. Use the overworld cache even after a prior indoor logout. These are ordinary map tile edits, not a schema change; no map reset is needed.
+- Registration selects a new player's spawn in the outer bands: `x` or `y` is in 0–99 or 900–999. The spawn, house and future three-tile house exclusion zone remain in bounds. Existing players' locations are not moved.
+- Select local positions in random order and create a 5×5 clear grass area even if terrain was originally water, rocks or trees. Natural middle-layer objects (World/Nature sprites) may be cleared even when marked non-destructible. Buildings, exits/stairs, top-layer cover, non-natural middle-layer objects and tiles with metadata are protected; a completely protected chunk returns an error instead of overwriting it. Use the shared padded tile/chunk key helpers for all lookups and writes. The wait status shows the current registration stage; success starts the gameplay loading screen, and failure restores the form with an error.
+- A **house tile** is placed within the cleared area, with the player's spawn two tiles south and a walkable tile between them. A chunk-level Firebase transaction creates the area and house atomically, respecting concurrent authoritative changes. Update the local cache after success. The player does not choose or build the house. Use the overworld cache even after a prior indoor logout.
+- New personal houses use `World/Buildings/PlayerHouse.png` and have an adjacent readable plaque showing the owner's name and a customizable phrase of up to 120 characters. The game UI offers editing only to the owner. Database-enforced ownership and plaques for existing houses remain planned: current Firebase rules allow unauthenticated writes and cannot enforce owner-only edits.
 - The house position is fixed for the life of the character.
 - Entering the house tile transitions into a small **interior room** containing a `workbench`, a personal storage chest, and a `vendor_stall` (see [Player Vendors and Trading](#player-vendors-and-trading)).
 - The house is also the **respawn point** after death.
@@ -542,6 +555,10 @@ Quest rewards may grant one or more of:
 
 Each enemy has HP, MP, Power and a **state machine**: `idle`, `patrol`, `chase`, `attack`, `flee`, `dead`.
 
+Each enemy template retains its own base HP and power. An enemy's level is determined at creation by its overworld spawn location's distance from the map center: enemies near the edge are weaker, and enemies become stronger toward the center. HP and attack power scale for overworld, dungeon, cellar and event spawns; interior enemies use the associated house or dungeon entrance's overworld coordinates. An enemy's level and scaled stats do not change as it moves.
+
+**Partially implemented (Step 41):** new overworld generation and overworld tombstone spawns exclude tiles within Chebyshev distance 3 of the final-dungeon footprint. House exclusion zones, cross-client coordination and removal or relocation of existing enemies remain planned. This is a spawn-only rule: enemies may enter and attack within the zone, and it does not apply to interior rooms.
+
 ### Behaviour profiles
 
 Every enemy type supports **named behaviour profiles** identified by `{baseType}_{profile}`. The profile label is a free-form string — `aggressive`, `coward`, `typeA`, `special1`, `berserker`, `healer`, or anything descriptive. There is no required naming convention.
@@ -656,11 +673,12 @@ Music tracks are loaded from `public/assets/music/` and selected by context-awar
 - If no player is online within range, entities do not act.
 - Execution ownership must always prefer the nearest eligible player client. If a different player becomes nearer, ownership may move to that nearer client to balance.
 - Owned entities are refreshed in **oldest-update-first order** so the entities that have waited longest get processed first.
-- Each frame the scheduler runs scripts only until a **wall-clock time budget** (`BUDGET_MS`, 6 ms) is exhausted; any remaining overdue entities are deferred to the next frame. There is no fixed per-frame entity count — the budget self-limits work to avoid frame drops.
+- After collection and sorting, each frame the scheduler runs at least one overdue script, then stops once its **wall-clock execution budget** (`BUDGET_MS`, 6 ms) is exhausted; remaining overdue entities are deferred to the next frame. There is no fixed per-frame entity count.
 - Only entities within a Chebyshev radius (`VICINITY_RADIUS`, 20 tiles) of the local player are considered. Each entity also has a per-tick interval derived from its `speed` (slow 1000 ms / normal 500 ms / fast 250 ms; NPCs 1000 ms), so a fast enemy is refreshed more often than a slow one.
 - A client claims execution ownership by writing its player ID to the entity record. A claim is considered **stale** once the entity's `lastLogicAt` has not advanced for `CLAIM_TTL_MS` (10 s) — at which point any other in-vicinity client may reclaim it. Ownership is also released when the scene shuts down.
 - Scheduler rule: collect all in-vicinity entities whose tick interval has elapsed, sort by `lastLogicAt` ascending, and execute from oldest until the time budget runs out.
 - Scripts run in a sandboxed Python environment (Pyodide WASM) with access to entity state, nearby world data, and a set of actions (`move`, `attack`, `speak`, `setState`). No file or network access is permitted.
+- If the AI runtime fails to load, the loading screen displays an error and asks the player to check their connection and reload rather than starting with disabled AI.
 
 ---
 
@@ -688,6 +706,8 @@ Game state is split across purpose-built Firebase Realtime Database collections.
 **Entity movement:** Position is a field on the entity's own document (`/players/{id}/x`, `/players/{id}/y`, `/players/{id}/room`). On move, only those three fields are updated (plus the matching entry in `/presence/{room}`). If the room changes, the old presence entry is removed and a new one is written. No full-document remove-and-rewrite occurs.
 
 **Tile persistence:** Once a cell is written to `/map` it is never overwritten by generation — player modifications (chopped trees, placed houses) persist permanently.
+
+**Step 41 rollout:** The planned schema changes require deleting or resetting Firebase Realtime Database `map` data before testing, then loading the game again to regenerate it. This removes saved map modifications and house interiors; back up or accept their loss beforehand. Existing player records and positions are not relocated.
 
 **Extensibility:** New content types (mounts, guilds, quests) get their own top-level collection without touching existing paths. Runtime content additions go under `/config/extensions/` and are merged into registries at startup.
 
@@ -955,27 +975,36 @@ The game is built as a set of Phaser scenes. Scenes stack additively where noted
 Displayed once on first page load before any Firebase call is made.
 
 **Content:**
-- Full-screen parallax background: an oversized screenshot, translucent mist and subtle light motes drift at different speeds, periodically changing horizontal, vertical and diagonal direction. Extra image coverage prevents empty edges; the title and buttons remain stationary above a dark readability overlay.
+- Full-screen parallax background: the red-dragon artwork, translucent mist and subtle light motes drift at different speeds, periodically changing horizontal, vertical and diagonal direction. Extra image coverage prevents empty edges; the title and buttons remain stationary above a dark readability overlay.
 - Respect `prefers-reduced-motion` by keeping all background layers static. Background layers are decorative and ignore pointer input; scene shutdown removes the overlay, animations and ambient audio.
 - Game title **DIGON** in large gold monospace lettering
 - Short tagline
 - **Play** button → `LoginScene`
+- **Story** button → `StoryScene`
 - **How to Play** button → `InstructionsScene`
 
 **Transitions:**
 - **Play** → `LoginScene`
+- **Story** → `StoryScene` → `IntroScene`
 - **How to Play** → `InstructionsScene`
+
+---
+
+### Story Screen (`StoryScene`)
+
+Shows `assets/images/BigRedDragonHistory.png` behind the text loaded from `assets/history/reddragonhistory.md`. The story rolls upward with pause/resume and back controls; reduced-motion users can read it without animation. Loading errors are visible.
 
 ---
 
 ### Instructions Screen (`InstructionsScene`)
 Accessible from the title screen. No Firebase call required — sprites are
-loaded directly from PNG files using the HTML Canvas API (frame 0, 16×16).
+loaded directly from PNG files using the HTML Canvas API (frame 0; 88×88 for the red dragon, 16×16 for the others).
 
 **Content:**
 - **Controls**: arrows = move; **A** = Action (attack · interact · open · gather · talk); **I** = Inventory; **T** = teleport home / return to saved location; **Enter** = Chat; **Esc** = close overlay
 - **World**: biomes, buildings, dungeons — sprite examples
 - **Combat**: face enemy + press A; XP and loot on kill; PVP at level 10+
+- **Final Dungeon**: centerward enemy scaling, stronger dungeon population, Digon the Dragon and the shared ending
 - **NPCs**: Healer, Merchant, Guard, Dog — each with frame-0 sprite
 - **Gathering & Crafting**: press A on resources; workbench/workshop/dungeon altar
 - **Chests**: shared by all players; personal house chest is private storage; in chest UI, `A` takes all, and pressing `A` on an already-empty chest closes the panel
@@ -1301,6 +1330,7 @@ Shown when the player's HP reaches zero.
 
 ```
 IntroScene
+  ├─► StoryScene ─────────────────────────────────────────────► IntroScene
   ├─► InstructionsScene ──────────────────────────────────────► IntroScene
   └─► LoginScene
         └─► LoadingScene

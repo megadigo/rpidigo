@@ -1,6 +1,6 @@
 # RPIdigo — Implementation Plan (from Spec)
 
-> **Global sprite convention**: All sprite sheets are 16×16-pixel grids.
+> **Global sprite convention**: Sprite sheets normally use 16×16-pixel grids; enemy definitions can specify another frame size.
 > - In Phaser: `this.load.spritesheet(key, path, { frameWidth: 16, frameHeight: 16 })`.
 > - Tiles use frame 0.
 > - Players, enemies, and NPCs use directional walk animation (5 frames per direction: down/up/right/left) and face movement direction.
@@ -125,6 +125,7 @@ Startup feedback: show `Wait a moment...` in HTML before JavaScript/Firebase reg
 2. ✅ Implement `ScriptExecutor`: claim ownership of up to 4 nearby enemies by writing `executingPlayerId`; release on disconnect.
 3. ✅ Each tick, run each owned enemy's `script` in the sandbox with `{ state, hp, x, y, nearbyPlayers }` and action callbacks (`move`, `attack`, `setState`, `speak`).
 4. ✅ **Checkpoint**: Enemies patrol their area and chase + attack the player when in range; the player can still kill them with the attack from Step 8.
+5. ✅ Prevent slow entity collection from starving AI execution; report runtime loading failures instead of starting with AI disabled.
 
 ---
 
@@ -489,6 +490,7 @@ No database schema change or Firebase map/player-data reset is needed.
 *Goal: give the main title screen a slow, multidirectional background without moving the controls.*
 
 1. Add oversized screenshot, mist and light-mote layers with different drift speeds and periodic direction changes; keep dark shading and fixed title/buttons.
+   - ✅ Replace the screenshot with the supplied red-dragon artwork while preserving the parallax layers and controls.
 2. Respect reduced-motion preferences, prevent uncovered edges, keep decorative layers out of input/accessibility navigation, and clean up on scene shutdown.
 3. Validate animation direction changes, mobile coverage, reduced motion and title-screen navigation; run the production build.
 
@@ -501,3 +503,43 @@ No Firebase schema change or map reset is needed.
 2. ✅ Verify movement through persisted chair tiles, normal movement speed and unchanged blocking by other furniture or occupants; run the production build.
 
 No schema change or Firebase map reset is needed; existing chairs use the same tile IDs.
+
+## Step 41 - Centerward Progression and Final Dungeon
+
+Status: partially implemented. Enemy scaling, outer-band registration, the personal-house sprite and new-house plaque UI are implemented. The final entrance, dungeon, transactional final-dungeon combat and shared ending are implemented; live multiplayer validation, authenticated plaque ownership and house enemy spawn-exclusion zones remain outstanding. See [SPEC.md](./SPEC.md) for the agreed behavior.
+
+The `final_red_dragon` template is named **Digon the Dragon** and uses the prepared `Enemies/red_dragon.png`, with 88×88 cells in five columns: four directional idle/walk rows, four directional attack rows, and four additional directional rows preserving the remaining source frames. The existing five-frame animation logic does not play those extra rows.
+
+1. **Define and test enemy scaling.**
+   - ✅ Scale each template's `baseHp` and `basePower` using Chebyshev distance `d` from `(499.5, 499.5)`, with `normalizedDistance = clamp((d - 0.5) / 499, 0, 1)` and level `1 + floor(99 * (1 - normalizedDistance))`. This gives the four center tiles level 100 and every edge level 1. HP multiplier is `1 + 0.04 * (level - 1)` and power multiplier is `1 + 0.02 * (level - 1)`; both are rounded and at least 1. Enemy level and stats are fixed at creation for overworld, tombstone, dungeon and cellar spawns; interior spawns use their overworld entrance coordinates. Ordinary dungeon enemies use template stats without an additional floor multiplier. Script execution uses the instance power.
+   - ✅ Test scaling and generation with `node --test scripts/test-enemy-scaling.mjs`.
+   - ✅ Apply the final dungeon's ×5 multiplier; wider encounter balance remains to be verified.
+2. ⬜ **Reserve the center and render its entrance.** Reserve the central 2×2 footprint `(499..500, 499..500)` before POI, road, village and enemy generation so no existing generated feature obstructs it. Render the 32×32 image once, centered at `(499.5, 499.5)` in tile space, without slicing it into a 16×16 frame; define one unambiguous entry anchor, collision and room transition. Preserve deterministic generation when the footprint and exclusion area cross chunk boundaries. Ensure a center dungeon is generated and persisted once even when multiple clients load it concurrently.
+   - ✅ Stamp and render the centered entrance with an entry at `(499, 499)`; initialize floor tiles and enemy records with transactions that retain existing state.
+   - ⬜ Verify simultaneous initialization against Firebase and visually check entry and exit.
+3. ⬜ **Build the final dungeon.** Reuse the dungeon generator, passage and room-transition conventions. For each floor, compare against the same seed and normal-dungeon configuration: produce exactly three times its ordinary enemy count, with three distinct, passable, unoccupied spawn positions per baseline enemy and no blocked stairs or required paths. Ensure each floor's baseline has at least one eligible enemy; if a layout lacks capacity, regenerate deterministically or fail explicitly rather than silently under-spawning. Multiply the corresponding scaled non-boss enemies' HP and attack power by five. Place exactly one dedicated red dragon final boss on the last floor, register its sprite with an 88×88 frame size, and verify its directional idle, walk and attack animations; preserve normal dungeons and their bosses.
+   - ✅ Prepare the deterministic floor generator and dragon template; test 100 seeds for exact population, multipliers, distinct passable positions and one last-floor boss. It retries the baseline seed when needed and returns the selected seed.
+   - ✅ Connect the generator to the final entrance and test reachable stairs and enemy positions.
+   - ⬜ Verify navigation and dragon animations in game.
+4. ⬜ **Calibrate and synchronize the boss fight.** Compute an explicit bounded maximum non-final-boss HP across all supported templates, levels, ordinary dungeon multipliers and the final-dungeon ×5 multiplier; set boss max HP to at least 1,000× that maximum. Base boss attack on a documented representative level-100 player's actual maximum HP and defense, including current level-up and equipment rules, so ten landed hits without healing are approximately fatal. Simulate realistic builds, attack cooldowns, critical hits, status effects, healing and group damage; tune the encounter for multiple level-100 players without claiming solo play is impossible. Route melee, projectiles and burn damage through an atomic shared enemy-HP transaction and make death/reward resolution idempotent, so simultaneous players cannot overwrite each other's damage or award duplicate kills. Verify loot, XP and shared visibility using existing reward rules.
+   - ✅ The prepared generator bounds boss HP using every registered non-final template at level 100 with the ×5 multiplier. Its attack is 245: a level-100 player who leveled with 5 endurance, then allocated 95 points to endurance and equipped full shadow armor has 1,189 HP and 125 defense, taking ten unhealed hits. Multiplayer combat and full encounter simulations remain unverified.
+   - ✅ Use transactions for final-dungeon damage and AI ownership, retain defeated enemy records, and show only **The End** to all online players and subsequent logins when the dragon reaches zero HP. The final boss awards no additional loot or XP.
+   - ⬜ Verify live simultaneous damage, enemy attacks and ordinary-enemy rewards; simulate full multiplayer encounter balance.
+5. **New-player houses and spawn zones.**
+   - ✅ Select spawn candidates only from the outer bands, including the house position and the full three-tile area in bounds; use the existing protected-tile and transactional placement safeguards, with an explicit failure if no safe placement is available. Existing players' spawn coordinates are unchanged.
+   - ✅ Register `PlayerHouse.png` as a distinct personal-house entry while retaining the existing house room ID, storage, respawn and interaction behavior.
+   - ✅ Place a plaque beside newly registered houses, display the owner's name and saved phrase, and offer the owner an editor with a 120-character limit, escaped display and save-error feedback. Registration placement, ownership mapping and client-side editing are covered by `node --experimental-test-module-mocks --test scripts/test-house-plaque.mjs scripts/test-plaque-dialog.mjs`.
+   - ⬜ Verify owner and visitor interactions against Firebase; enforce ownership in the database. The current unauthenticated, writable database rules do not prevent a modified client from editing another player's record. Existing houses do not yet receive a plaque.
+6. ⬜ **Prevent spawns in exclusion zones.** Define the zone as all tiles within Chebyshev distance 3 of a house tile or any tile of the final-dungeon footprint. Check it at overworld generation and every later overworld enemy-creation path, including tombstone events. When placing a new house, remove or relocate enemies already created in its zone consistently from both entity and presence records; coordinate placement and chunk generation across clients, including neighboring chunks, so new enemies cannot race into the zone. Do not prohibit movement or combat there, and do not apply the overworld zone to interior rooms.
+   - ✅ Exclude the central footprint's three-tile zone from new overworld generation and overworld tombstone spawns; interior tombstone spawns remain unchanged.
+   - ⬜ Enforce house zones across chunk boundaries, remove existing enemies on house placement, and coordinate concurrent clients. Previously generated central enemies also need handling during rollout.
+7. ⬜ **Persistence and rollout.** Update Firebase data types, rules and documentation as needed for enemy levels, the final entrance and house plaques. Existing player records and positions must not be relocated; do not write a migration or recovery script. Before testing a schema-changing implementation, delete/reset Firebase Realtime Database `map` data and reload the game to regenerate it. This removes saved map modifications and house interiors; back up or accept their loss beforehand, and verify how retained player house references and active room locations behave after the reset. Coordinate rollout so old clients cannot regenerate incompatible data; explicitly handle any associated stale `entities`, `presence` and cached POI configuration needed for consistent regeneration.
+8. **Acceptance checks.**
+   - ✅ Test edge/center levels, all four spawn bands, template-specific stats, monotonic same-template scaling and generated overworld, dungeon and cellar enemies; run the build and existing quest and enemy-behavior tests.
+   - ⬜ Test every spawn path and cross-chunk exclusion; exact 3× population and 5× stats; boss HP against the actual non-boss maximum and approximately ten hits for the documented build; no duplicate/lost simultaneous damage or kill rewards; sprite placement and transitions; and owner-only plaque editing. Run the existing build and relevant tests, then manually test new and existing accounts, two clients fighting the boss, house respawn and regeneration after the required reset.
+9. **Story screen and shared ending.**
+   - ✅ Add a title-screen Story button with the supplied red-dragon image and scrolling history, pause/resume, back navigation and reduced-motion support.
+   - ✅ Persist the ending in the boss record and notify current and future players; test the shared ending and concurrent boss hits with mocked Firebase.
+   - ✅ Describe the final dungeon and red dragon in How to Play, displaying the full 88×88 dragon frame.
+   - ✅ Name the final boss Digon the Dragon in its template, story and How to Play.
+   - ⬜ Verify the ending and story with real clients. Resetting `map` does not clear the persistent boss ending.

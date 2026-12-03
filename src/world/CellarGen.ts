@@ -9,6 +9,7 @@
 import type { TileData, EnemyInstance } from './types.ts'
 import { mulberry32, seededRandInt, tileKey, rollEnemyInitialCarriedGold } from './utils.ts'
 import { EnemyRegistry } from '../registry/registries.ts'
+import { scaledEnemyStats } from './enemyScaling.ts'
 
 export const CELLAR_ROOM_SIZE = 20
 const CHEST_SPAWN_PROBABILITY = 0.7
@@ -115,7 +116,7 @@ export function generateCellarRoom(tx: number, ty: number, seed: number): Cellar
       const existing = tiles.get(tileKey(rx, ry))
       if (existing?.g === 'cellar_floor' && !existing.m?.length) {
         const ratId = `cellar_${pad4(tx)}_${pad4(ty)}_rat_${i}`
-        enemies.push(_makeRat(ratId, roomId, rx, ry))
+        enemies.push(_makeRat(ratId, roomId, rx, ry, tx, ty, rand))
         break
       }
     }
@@ -126,12 +127,13 @@ export function generateCellarRoom(tx: number, ty: number, seed: number): Cellar
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function _makeRat(id: string, room: string, x: number, y: number): EnemyInstance {
-  let carriedGold = 0
-  try { carriedGold = rollEnemyInitialCarriedGold(EnemyRegistry.get('rat_weak').lootTable) } catch { /* fallback */ }
+function _makeRat(id: string, room: string, x: number, y: number, tx: number, ty: number, rand: () => number): EnemyInstance {
+  const def = EnemyRegistry.get('rat_weak')
+  const { level, hp, power } = scaledEnemyStats(def, tx, ty)
+  const carriedGold = rollEnemyInitialCarriedGold(def.lootTable, rand)
   return {
     id, templateId: 'rat_weak', baseType: 'rat', variant: 'weak',
-    hp: 12, maxHp: 12, mp: 0, maxMp: 0, power: 2,
+    level, hp, maxHp: hp, mp: def.baseMp, maxMp: def.baseMp, power,
     room, x, y, spawnRoom: room, spawnX: x, spawnY: y,
     state: 'idle',
     executingPlayerId: null,

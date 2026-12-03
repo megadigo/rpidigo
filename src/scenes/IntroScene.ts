@@ -1,6 +1,6 @@
 /**
  * IntroScene — title screen shown once on first page load.
- * Background: layered screenshot parallax. Game title: DIGON.
+ * Background: layered red-dragon artwork parallax. Game title: DIGON.
  * Buttons: Play → LoginScene, How to Play → InstructionsScene.
  */
 import Phaser from 'phaser'
@@ -32,7 +32,7 @@ export class IntroScene extends Phaser.Scene {
         will-change: transform;
         animation: intro-drift 96s ease-in-out infinite;
       }
-      .intro-landscape { background: url('screenshot.png') center / cover no-repeat; }
+      .intro-landscape { background: url('assets/images/BigRedDragonHistory.png') 32% center / cover no-repeat; }
       .intro-mist {
         background:
           radial-gradient(ellipse at 25% 35%, rgba(166,201,158,.18), transparent 55%),
@@ -102,6 +102,7 @@ export class IntroScene extends Phaser.Scene {
         <p class="intro-tagline">A shared world awaits</p>
         <div class="intro-buttons">
           <button class="intro-btn primary" id="intro-play-btn">Play</button>
+          <button class="intro-btn" id="intro-story-btn">Story</button>
           <button class="intro-btn" id="intro-help-btn">How to Play</button>
         </div>
       </div>
@@ -130,6 +131,10 @@ export class IntroScene extends Phaser.Scene {
       this._ambientSound?.stop()
       overlay.remove(); style.remove()
       this.scene.start('InstructionsScene')
+    })
+    document.getElementById('intro-story-btn')!.addEventListener('click', () => {
+      this._ambientSound?.stop()
+      this.scene.start('StoryScene')
     })
   }
 }

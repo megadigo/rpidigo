@@ -763,7 +763,12 @@ export class HudScene extends Phaser.Scene {
       const data = snap.val() as Partial<PlayerInstance> | null
       if (!data) return
       const p = getLocalPlayer()
+      const remoteDamage = typeof data.lastEnemyDamageAt === 'number'
+        && data.lastEnemyDamageAt > (p.lastEnemyDamageAt ?? 0)
+      const previousHp = p.hp
       if (typeof data.hp           === 'number') p.hp           = data.hp
+      if (typeof data.lastEnemyDamageAt === 'number') p.lastEnemyDamageAt = data.lastEnemyDamageAt
+      if (typeof data.lastEnemyDamageTemplateId === 'string') p.lastEnemyDamageTemplateId = data.lastEnemyDamageTemplateId
       if (typeof data.mp           === 'number') p.mp           = data.mp
       if (typeof data.maxHp        === 'number') p.maxHp        = data.maxHp
       if (typeof data.maxMp        === 'number') p.maxMp        = data.maxMp
@@ -790,6 +795,9 @@ export class HudScene extends Phaser.Scene {
         }
       }
       setLocalPlayer(p)
+      if (remoteDamage && p.hp < previousHp) {
+        this.game.events.emit('remoteEnemyDamage', previousHp - p.hp, data.lastEnemyDamageTemplateId)
+      }
       this._refresh()
     })
   }
