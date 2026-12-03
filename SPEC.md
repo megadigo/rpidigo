@@ -186,7 +186,7 @@ All sprite paths are relative to `public/assets/sprites/`.
 | `dungeon_entrance` | `World/Buildings/DungeonEntrance.png` |
 | `final_dungeon_entrance` | `World/Buildings/DungeonFinalBoss.png` — 32×32 image, rendered whole and centered |
 
-The final dungeon uses existing dungeon navigation and has exactly three times the ordinary enemy population of a comparable normal dungeon. Its ordinary enemies have five times the corresponding scaled HP and attack power. The last floor contains one red dragon final boss with at least 1,000 times the maximum HP of any non-final-boss enemy, including final-dungeon enemies. Its attack is calibrated so approximately ten landed hits, after defense and without healing, kill the representative level-100 player below. The fight has no mandatory multiplayer gate; multiplayer balancing remains to be verified.
+The final dungeon uses existing dungeon navigation and has exactly three times the ordinary enemy population of a comparable normal dungeon. Its ordinary enemies have five times the corresponding scaled HP and attack power. The last floor contains one red dragon final boss with at least 1,000 times the maximum HP of any non-final-boss enemy, including final-dungeon enemies. Its attack is calibrated so approximately ten landed hits, after defense and without healing, kill the representative level-100 player below. The fight has no mandatory multiplayer gate; multiplayer balancing remains to be verified. Boss aggro never seals dungeon exits: players may ascend the stairs out of the dungeon or use home travel at any time, including after Digon awakens.
 
 The deterministic floor generator retries and reports the normal-dungeon baseline seed when necessary, triples its ordinary enemies and sets the dragon's HP against the maximum registered non-final template at level 100 with the ×5 multiplier. Its power of 245 targets a level-100 player with 1,189 HP (5 endurance throughout leveling), then 100 endurance and full shadow armor (125 defense): ten unhealed hits. Floors and enemy records initialize transactionally on entry, preserving existing damage and deaths. Final-dungeon damage uses enemy transactions; ordinary enemy death rewards go to the player landing the killing hit.
 
@@ -399,7 +399,7 @@ Some enemies steal gold directly from the player on a successful hit, storing it
 - The saved `players/{id}/homeTravelReturn` includes `{ room, x, y, returnX, returnY }`, preserving dungeon/cellar/house exit coordinates and surviving logout/login. A successful return clears it; the next T begins a new round trip.
 - Load destination chunks or room tiles first. Prefer two tiles south of the house, falling back within 16 tiles if necessary. Both directions require a walkable, unoccupied tile with at least one walkable cardinal neighbor. Avoid portals, stairs, and overworld tiles that immediately auto-enter a house.
 - Return to the original tile when safe; if it is now blocked, use a safe nearby tile. If no landing exists or loading fails, restore the origin and retain the saved return location.
-- Ignore T while typing, dead, in an overlay, or already traveling. Freeze movement during loading; dungeon boss locks also block travel. Restore camera, music, multiplayer presence, and room exit coordinates on arrival. Teleport distance does not count as walking distance.
+- Ignore T while typing, dead, in an overlay, or already traveling. Freeze movement during loading; boss aggro does not block home travel. Restore camera, music, multiplayer presence, and room exit coordinates on arrival. Teleport distance does not count as walking distance.
 - Include T in README controls, the title-screen How to Play controls, and the pause-screen key bindings. Show a clickable T button in the gameplay HUD on desktop and mobile.
 - The right-side touch control column also includes a large T button styled and sized like Q. Releasing a press triggers home travel or return; cancelling the touch does not trigger travel.
 - After successful home travel, post a local system chat message with the saved position and a reminder to press T to return there. After returning, confirm the return in local chat. Failed or blocked travel must not post a saved-position success message.
@@ -605,7 +605,7 @@ All sprite paths are relative to `public/assets/sprites/`.
 | `dark_knight` | Dungeon floor 2+ | `_weak`, `_elite` | `Characters/Soldiers/Melee/SwordsmanTemplate.png` — `_elite` uses `Characters/Soldiers/Mounted/RedKnight.png` |
 | `ghost` | Dungeon floor 2+ | `_weak`, `_enraged` — passes through walls; immune to physical weapons | `Characters/Monsters/Demons/PurpleDemon.png` |
 | `necromancer` | Dungeon floor 2+ | `_weak`, `_strong` | `Characters/Monsters/Undead/Necromancer.png` |
-| `dungeon_boss` | Dungeon boss room | `_strong` — one per dungeon; locks room on aggro; guaranteed rare loot | `Characters/Monsters/Dragons/BlackDragon.png` |
+| `dungeon_boss` | Dungeon boss room | `_strong` — one per dungeon; aggro does not lock exits; guaranteed rare loot | `Characters/Monsters/Dragons/BlackDragon.png` |
 
 - Each profile has a **Python behaviour script** stored in its template and copied into the entity instance at spawn. The script is the sole definition of how that profile moves, attacks, and reacts.
 - Enemies respawn at their original cell after a configurable timer.

@@ -23,7 +23,6 @@ import { getTile } from '../world/ChunkManager.ts'
 import { houseRoomId, parseHouseRoomId, HOUSE_ROOM_SIZE } from '../world/HouseGen.ts'
 import { dungeonRoomId, parseDungeonRoomId } from '../world/DungeonGen.ts'
 import { cellarRoomId, parseCellarRoomId } from '../world/CellarGen.ts'
-import { isRoomLocked } from '../world/RoomState.ts'
 import { virtualInput } from '../input/VirtualInput.ts'
 
 /** Pixels per second at base speed. */
@@ -280,11 +279,6 @@ export class PlayerController {
         const d = parseDungeonRoomId(activeRoom)
         if (d) {
           if (d.floor > 1) {
-            if (isRoomLocked()) {
-              this._transitionCooldown = 800
-              this.scene.events.emit('hint', 'Defeat the boss to unlock the exit!')
-              return
-            }
             const roomId = dungeonRoomId(d.tx, d.ty, d.floor - 1)
             this._transitionCooldown = 800
             this._persistRoomOnly(roomId)
@@ -295,12 +289,6 @@ export class PlayerController {
       }
 
       if (tileTypes.some(t => isTileRoomExit(t))) {
-        // Block exit from any dungeon floor while the boss is aggroed.
-        if (getActiveRoom()?.startsWith('dungeon_') && isRoomLocked()) {
-          this._transitionCooldown = 800
-          this.scene.events.emit('hint', 'Defeat the boss to unlock the exit!')
-          return
-        }
         this._transitionCooldown = 800
         const player = getLocalPlayer()
         const oldRoom = player.room

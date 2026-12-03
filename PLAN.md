@@ -168,8 +168,8 @@ Personal house registration passes the actual world seed to `generateHouseRoom`;
 1. ✅ Step onto a `dungeon_entrance` tile → `PlayerController._checkTileTransition()` auto-emits `'enterRoom'` with room ID `dungeon_${tx.padStart(4,'0')}_${ty.padStart(4,'0')}_floor_1`.
 2. ✅ `GameScene` loads the dungeon floor from `/map/{room}` (same `enterRoom` path as houses), adjusts camera bounds to `40×40` tiles.
 3. ✅ `dungeon_stairs_down` on floor N transitions to floor N+1; stepping onto `dungeon_stairs_up` returns to the overworld or previous floor.
-4. ✅ Boss room: lock on aggro (`onDisconnect` release); chest drops gold/loot on interaction.
-5. ✅ **Checkpoint**: Walk onto a dungeon entrance tile; the dungeon floor appears automatically; stairs lead deeper; stepping onto stairs_up returns to the overworld.
+4. ✅ Boss room: boss aggro does not lock the room; stairs and home travel remain available so players can retreat. Chest drops gold/loot on interaction.
+5. ✅ **Checkpoint**: Walk onto a dungeon entrance tile; the dungeon floor appears automatically; stairs lead deeper; stepping onto stairs_up returns to the overworld even after a boss awakens.
 
 ---
 
@@ -356,7 +356,7 @@ Personal house registration passes the actual world seed to `generateHouseRoom`;
    The right-side touch controls include a large `T` button matching `Q`, with pressed feedback and pointer capture; cancelling a touch does not trigger travel.
 3. ✅ Load destination chunks or the destination room before choosing a landing. Prefer two tiles south of the house; if blocked, search nearby for a walkable, unoccupied tile with a walkable cardinal neighbor. Avoid portals, stairs, and automatic house-entry tiles.
 4. ✅ The next `T` restores the saved room and position, or a safe nearby tile if it became blocked, then clears the return point. Restore interior exit coordinates, camera, music, and multiplayer presence.
-5. ✅ Freeze input during travel; ignore T while typing, dead, in an overlay, or already traveling. Dungeon boss locks prevent teleport escape. Failed loading or no safe landing keeps the saved return point and restores the origin.
+5. ✅ Freeze input during travel; ignore T while typing, dead, in an overlay, or already traveling. Boss aggro does not block home travel. Failed loading or no safe landing keeps the saved return point and restores the origin.
 6. ✅ **Checkpoint**: explore, press T, arrive safely near home; enter the house and use storage/vendor facilities; exit and press T to resume exploration. Repeat from a dungeon/cellar and after relogging; block the preferred landing and verify a safe fallback.
 
 ---
@@ -520,7 +520,7 @@ The `final_red_dragon` template is named **Digon the Dragon** and uses the prepa
 3. ⬜ **Build the final dungeon.** Reuse the dungeon generator, passage and room-transition conventions. For each floor, compare against the same seed and normal-dungeon configuration: produce exactly three times its ordinary enemy count, with three distinct, passable, unoccupied spawn positions per baseline enemy and no blocked stairs or required paths. Ensure each floor's baseline has at least one eligible enemy; if a layout lacks capacity, regenerate deterministically or fail explicitly rather than silently under-spawning. Multiply the corresponding scaled non-boss enemies' HP and attack power by five. Place exactly one dedicated red dragon final boss on the last floor, register its sprite with an 88×88 frame size, and verify its directional idle, walk and attack animations; preserve normal dungeons and their bosses.
    - ✅ Prepare the deterministic floor generator and dragon template; test 100 seeds for exact population, multipliers, distinct passable positions and one last-floor boss. It retries the baseline seed when needed and returns the selected seed.
    - ✅ Connect the generator to the final entrance and test reachable stairs and enemy positions.
-   - ⬜ Verify navigation and dragon animations in game.
+   - ⬜ Verify navigation and dragon animations in game, including retreating by stairs or home travel after the dragon awakens.
 4. ⬜ **Calibrate and synchronize the boss fight.** Compute an explicit bounded maximum non-final-boss HP across all supported templates, levels, ordinary dungeon multipliers and the final-dungeon ×5 multiplier; set boss max HP to at least 1,000× that maximum. Base boss attack on a documented representative level-100 player's actual maximum HP and defense, including current level-up and equipment rules, so ten landed hits without healing are approximately fatal. Simulate realistic builds, attack cooldowns, critical hits, status effects, healing and group damage; tune the encounter for multiple level-100 players without claiming solo play is impossible. Route melee, projectiles and burn damage through an atomic shared enemy-HP transaction and make death/reward resolution idempotent, so simultaneous players cannot overwrite each other's damage or award duplicate kills. Verify loot, XP and shared visibility using existing reward rules.
    - ✅ The prepared generator bounds boss HP using every registered non-final template at level 100 with the ×5 multiplier. Its attack is 245: a level-100 player who leveled with 5 endurance, then allocated 95 points to endurance and equipped full shadow armor has 1,189 HP and 125 defense, taking ten unhealed hits. Multiplayer combat and full encounter simulations remain unverified.
    - ✅ Use transactions for final-dungeon damage and AI ownership, retain defeated enemy records, and show only **The End** to all online players and subsequent logins when the dragon reaches zero HP. The final boss awards no additional loot or XP.

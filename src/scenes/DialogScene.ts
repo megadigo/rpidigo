@@ -322,8 +322,8 @@ export class DialogScene extends Phaser.Scene {
         'Watch out for scorpions.',
       )
       tips.push(
-        'Dungeon bosses lock the room when they aggro. Clear the floor first, ' +
-        'then challenge the boss at full strength.',
+        'Dungeon bosses can awaken when approached. You can still use the stairs ' +
+        'or travel home if you need to retreat.',
       )
       tips.push(
         'The blacksmith forge needs iron ingots. Mine rocks in the desert or dungeon — ' +

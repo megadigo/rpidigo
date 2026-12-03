@@ -20,7 +20,6 @@ import { ANIM_FRAMES, FRAME_DURATION_MS, directionFromVelocity, getFrame, getAtt
 import { PlayerController } from '../player/PlayerController.ts'
 import { enterRoom, exitRoom, findTileInRoom, findAllTilesInRoom, getTile, setTile, getActiveRoom, getWorldZone, ensureRadius, tileToChunk, overworldTilePath } from '../world/ChunkManager.ts'
 import { getWorldConfig } from '../world/WorldBootstrap.ts'
-import { setRoomLocked } from '../world/RoomState.ts'
 import { HOUSE_ROOM_SIZE, houseRoomId, parseHouseRoomId } from '../world/HouseGen.ts'
 import { CELLAR_ROOM_SIZE, parseCellarRoomId } from '../world/CellarGen.ts'
 import { FINAL_BOSS_ID, isFinalDungeonRoom, parseDungeonRoomId } from '../world/DungeonGen.ts'
@@ -143,8 +142,8 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** True while a dungeon boss is aggroed — blocks exits from the room. */
-  private _roomLocked = false
+  /** Tracks boss aggro transitions so system chat is only posted once per change. */
+  private _bossAggroed = false
 
   /** True while the death/respawn sequence is in progress. */
   private _isDead = false
@@ -1235,10 +1234,6 @@ export class GameScene extends Phaser.Scene {
   private async _travelHome(): Promise<void> {
     if (this._travelBusy || this._isDead
         || PAUSE_BLOCKING_SCENES.some(scene => this.scene.isActive(scene))) return
-    if (this._roomLocked) {
-      this.events.emit('hint', 'Defeat the boss to unlock the exit!')
-      return
-    }
     this._travelBusy = true
     this.playerController.freeze()
     const player = getLocalPlayer()
@@ -1501,9 +1496,7 @@ export class GameScene extends Phaser.Scene {
     }
     this._remoteNpcs.clear()
 
-    // Clear boss lock whenever we switch rooms
-    this._roomLocked = false
-    setRoomLocked(false)
+    this._bossAggroed = false
 
     // Tell the AI executor about the room change
     this._scriptExecutor.setRoom(room)
@@ -1656,24 +1649,22 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
-      // Boss aggro-lock: seal the room when the boss leaves idle state;
-      // unseal when it dies (removed from presence) or returns to idle.
+      // Announce boss aggro changes without restricting room exits.
       const inDungeon = getActiveRoom()?.startsWith('dungeon_') ?? false
-      const newLocked = inDungeon && [...this._enemyData.values()].some(
+      const bossAggroed = inDungeon && [...this._enemyData.values()].some(
         e => (e.templateId === 'dungeon_boss_strong' || e.templateId === 'final_red_dragon') && e.state !== 'idle',
       )
-      if (newLocked !== this._roomLocked) {
-        this._roomLocked = newLocked
-        setRoomLocked(newLocked)
+      if (bossAggroed !== this._bossAggroed) {
+        this._bossAggroed = bossAggroed
         const bossRoom = getActiveRoom()!
         const now      = Date.now()
         void update(ref(db), {
-          [`chat/${bossRoom}/_bosslock_${now}`]: {
+          [`chat/${bossRoom}/_bossaggro_${now}`]: {
             sender:    'System',
             x: 0, y: 0,
-            text:      newLocked
-              ? '⚠ The Dragon Lord has awakened! The room is sealed.'
-              : '✓ The boss has been defeated. The room is unsealed.',
+            text:      bossAggroed
+              ? '⚠ A dungeon boss has awakened!'
+              : '✓ The dungeon boss is no longer active.',
             timestamp: now,
             system:    true,
           },

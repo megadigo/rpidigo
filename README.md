@@ -857,7 +857,7 @@ sprites/
 | **♪ button** (HUD) | Music settings panel |
 | **Fullscreen button** | Toggle fullscreen (HUD, top-right) |
 
-**Home travel (step 26):** Press **T** or click the HUD **T** button while exploring to save your room and position and travel home. A system chat message confirms your last position was saved and reminds you to press T to return there. The next **T** returns you to the same place, including dungeon floors, cellars, or house interiors; the saved point survives logout/login. Landings are checked for walkability, occupancy, and space to move, with a nearby fallback if blocked. Travel is unavailable while typing, dead, in an overlay, loading another trip, or locked in a boss room. Use your house storage or vendor stall (step 27), close the overlay, then press **T** to resume your trip.
+**Home travel (step 26):** Press **T** or click the HUD **T** button while exploring to save your room and position and travel home. A system chat message confirms your last position was saved and reminds you to press T to return there. The next **T** returns you to the same place, including dungeon floors, cellars, or house interiors; the saved point survives logout/login. Landings are checked for walkability, occupancy, and space to move, with a nearby fallback if blocked. Travel is unavailable while typing, dead, in an overlay, or loading another trip. Bosses do not block dungeon exits or home travel, so you can retreat after one awakens. Use your house storage or vendor stall (step 27), close the overlay, then press **T** to resume your trip.
 
 ---
 
